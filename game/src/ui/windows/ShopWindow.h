@@ -94,4 +94,6 @@ private:
     float m_lastDt = 0.f;
     UIKeyRepeat m_upRepeat;
     UIKeyRepeat m_downRepeat;
+    UIKeyRepeat m_leftRepeat;
+    UIKeyRepeat m_rightRepeat;
 };

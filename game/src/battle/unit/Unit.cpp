@@ -307,6 +307,11 @@ int Unit::expToNextLevel() const
     return expNeededForLevel(m_data.level); // grows linearly with level
 }
 
+void Unit::setExp(int exp)
+{
+    m_exp = std::clamp(exp, 0, std::max(0, expToNextLevel() - 1));
+}
+
 void Unit::growToLevel(int targetLevel)
 {
     int capped = std::max(1, targetLevel);

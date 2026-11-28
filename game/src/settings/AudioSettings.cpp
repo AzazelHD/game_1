@@ -10,6 +10,7 @@
 #include "config/GameConstants.h"
 #include "data/SettingsManager.h"
 #include "settings/AudioSettings.h"
+#include "systems/AudioManager.h"
 #include "ui/ActionId.h"
 #include "ui/ConfirmDialogs.h"
 #include "ui/UIScale.h"
@@ -180,8 +181,7 @@ void AudioSettings::discardVolumeChanges()
 
 void AudioSettings::applyVolume()
 {
-    // TODO: AudioManager::instance().setMasterVolume(m_volumeSlider.getValue());
-    // TODO: AudioManager::instance().setMusicVolume(m_musicSlider.getValue());
+    AudioManager::instance().setVolumes(m_volumeSlider.getValue(), m_musicSlider.getValue());
 }
 
 void AudioSettings::showExitConfirm()

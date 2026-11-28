@@ -5,6 +5,20 @@
 #include <algorithm>
 #include <cassert>
 
+namespace
+{
+    // The roster is the source of truth for level, exp, learned skills (and
+    // unspent points, so mid-battle purchases persist) and the custom name.
+    void applyRosterProgression(Unit &unit, const RosterUnit &rosterUnit)
+    {
+        unit.growToLevel(rosterUnit.level);
+        unit.setExp(rosterUnit.exp);
+        unit.importRosterProgression(rosterUnit.skillPoints, rosterUnit.skills);
+        if (!rosterUnit.customName.empty())
+            unit.setDisplayName(rosterUnit.customName);
+    }
+}
+
 // ---------------------------------------------------------------------------
 // public
 // ---------------------------------------------------------------------------
@@ -54,10 +68,7 @@ Unit BattleSession::makeUnit(const UnitSpawn &spawn)
         if (const RosterUnit *rosterUnit = partyContext.roster().findById(spawn.rosterInstanceId))
         {
             unit.setResolvedEquipmentLoadout(partyContext.roster().resolveLoadout(*rosterUnit, partyContext.gearCatalog()));
-            unit.growToLevel(rosterUnit->level);
-            unit.importRosterProgression(rosterUnit->skillPoints, rosterUnit->skills);
-            if (!rosterUnit->customName.empty())
-                unit.setDisplayName(rosterUnit->customName);
+            applyRosterProgression(unit, *rosterUnit);
         }
     }
     else if (spawn.level > 1)
@@ -117,14 +128,6 @@ void BattleSession::replaceUnit(Unit *dead, const UnitSpawn &spawn)
                                                 it->getSpeed()));
 }
 
-void BattleSession::update(float dt)
-{
-    // Turn logic is event-driven (driven by input in BattleState),
-    // not time-driven. Nothing to tick here for now.
-    // Future: status effect timers, animations, AI think time.
-    (void)dt;
-}
-
 void BattleSession::applyDamage(Unit &target, const CombatResult &result)
 {
     if (!result.hit)
@@ -176,16 +179,7 @@ Unit &BattleSession::buildUnit(const UnitSpawn &spawn)
         if (const RosterUnit *rosterUnit = partyContext.roster().findById(spawn.rosterInstanceId))
         {
             m_units.back().setResolvedEquipmentLoadout(partyContext.roster().resolveLoadout(*rosterUnit, partyContext.gearCatalog()));
-            // Level is the roster's source of truth: grow the fresh template
-            // unit up to it. (exp is kept for future XP-curve display, but no
-            // longer drives levels here.)
-            m_units.back().growToLevel(rosterUnit->level);
-            // Copy the roster's learned/equipped skills + unspent points so the
-            // battle unit's Skills menu reflects what was bought on the map and
-            // any mid-battle purchase persists next visit.
-            m_units.back().importRosterProgression(rosterUnit->skillPoints, rosterUnit->skills);
-            if (!rosterUnit->customName.empty())
-                m_units.back().setDisplayName(rosterUnit->customName);
+            applyRosterProgression(m_units.back(), *rosterUnit);
         }
     }
     else if (spawn.level > 1)

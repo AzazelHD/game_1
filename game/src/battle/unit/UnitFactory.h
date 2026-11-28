@@ -13,8 +13,4 @@ class UnitFactory
 {
 public:
     static Unit *createUnitFromJson(const std::string &jsonPath, Vec2i position, int team);
-    static std::vector<Unit *> createUnitsFromSpawns(
-        const std::vector<GameTile *> &spawns,
-        const std::string &jsonTemplatePath,
-        int team);
 };

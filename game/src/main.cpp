@@ -3,6 +3,7 @@
 #include "data/SettingsManager.h"
 #include "config/GameConstants.h"
 #include "scenes/BootState.h"
+#include "systems/AudioManager.h"
 
 #include <exception>
 #include <stdexcept>
@@ -52,6 +53,14 @@ int main(int argc, char *argv[])
                     windowConfig.borderless = (settings.windowMode == WindowMode::Borderless);
                     return windowConfig; });
 
+        struct AudioLifetime
+        {
+            ~AudioLifetime() { AudioManager::instance().shutdown(); }
+        } audioLifetime;
+        auto &audio = AudioManager::instance();
+        const auto &settings = SettingsManager::instance().data();
+        audio.setVolumes(settings.masterVolume, settings.musicVolume);
+        audio.initialize();
         app.run();
 
         return 0;

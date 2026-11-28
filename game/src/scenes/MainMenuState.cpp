@@ -34,6 +34,7 @@ void MainMenuState::onEnter()
     m_saveListWindow = nullptr;
     m_saveListSlotIndexes.clear();
     m_pendingDeleteSlotIndex = -1;
+    m_mainMenuItemsDirty = false;
     m_uiManager.clear();
     SaveManager::instance().loadIndex();
 
@@ -118,6 +119,7 @@ void MainMenuState::processUIEvents()
             {
                 SaveManager::instance().deleteSave(m_pendingDeleteSlotIndex);
                 m_pendingDeleteSlotIndex = -1;
+                m_mainMenuItemsDirty = true;
                 if (m_saveListWindow)
                     refreshSaveList();
             }
@@ -284,7 +286,13 @@ void MainMenuState::closeSaveList()
     if (m_mainMenuWindow)
     {
         m_mainMenuWindow->setVisible(true);
-        refreshMainMenuItems();
+        // Rebuild only after an actual deletion: cancelling the save list must
+        // leave the cursor on the row the player came from.
+        if (m_mainMenuItemsDirty)
+        {
+            m_mainMenuItemsDirty = false;
+            refreshMainMenuItems();
+        }
     }
 }
 
@@ -293,16 +301,21 @@ void MainMenuState::refreshMainMenuItems()
     if (!m_mainMenuWindow)
         return;
 
-    // Continue sits at the very top whenever any save exists — being the
-    // first enabled row, FocusGroup lands the cursor on it automatically
-    // (auto-focus for free). It stays grayed out until a campaign save
-    // (battle-save-only states can't be resumed from here).
+    // Continue is only offered while a resumable campaign save exists (a
+    // battle-save-only queue can't be resumed from here). Focus is then set
+    // explicitly: a rebuilt list keeps its previous row index, so leaving it
+    // alone made the cursor land on whichever row inherited that index after
+    // the save was deleted (Options, in the Load Game row's old slot).
+    const bool canContinue = SaveManager::instance().latestCampaignSlot() >= 0;
+
     std::vector<ButtonMenuWindow::Item> items;
     if (SaveManager::instance().hasSave())
-        items.push_back(ButtonMenuWindow::Item{.id = ActionId::ContinueGame, .label = "Continue", .enabled = SaveManager::instance().latestCampaignSlot() >= 0});
+        items.push_back(ButtonMenuWindow::Item{.id = ActionId::ContinueGame, .label = "Continue", .enabled = canContinue});
+    const int newGameIndex = static_cast<int>(items.size());
     items.push_back(ButtonMenuWindow::Item{.id = ActionId::StartGame, .label = "New Game", .enabled = true});
-    items.push_back(ButtonMenuWindow::Item{.id = ActionId::LoadGame, .label = "Load Game", .enabled = SaveManager::instance().latestCampaignSlot() >= 0});
+    items.push_back(ButtonMenuWindow::Item{.id = ActionId::LoadGame, .label = "Load Game", .enabled = canContinue});
     items.push_back(ButtonMenuWindow::Item{.id = ActionId::OpenSettings, .label = "Options", .enabled = true});
     items.push_back(ButtonMenuWindow::Item{.id = ActionId::QuitGame, .label = "Quit", .enabled = true});
     m_mainMenuWindow->setItems(std::move(items));
+    m_mainMenuWindow->setInitialSelectedIndex(canContinue ? 0 : newGameIndex);
 }

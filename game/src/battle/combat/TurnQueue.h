@@ -14,21 +14,14 @@ struct TurnEntry
 // There are no rounds — after each unit acts it is re-inserted into
 // the timeline based on its speed and what actions it took.
 //
-// Dead units stay in the timeline at full cost. This supports
-// auto-revive mechanics (e.g. a zombie that revives after N turns):
-// BattleState checks whether the unit should revive when it surfaces
-// at the front of the timeline via getCurrentUnit().
+// Dead units stay in the timeline and are skipped at action cost. Revival
+// mechanics are not implemented.
 //
-// The preview is only ever rebuilt inside advance(), so speed buffs
-// or debuffs applied mid-turn are picked up naturally on the next advance().
+// The preview is rebuilt when the timeline changes; speed changes made
+// mid-turn are picked up on the next rebuild.
 //
 // Cost constants are public so BattleState can compute the float to pass in:
-//   float cost = 0.f;
-//   if (unit->hasMoved())  cost += TurnQueue::BASE_MOVE_COST;
-//   if (unit->hasActed())  cost += TurnQueue::BASE_ACTION_COST;
-//   if (cost == 0.f)       cost  = TurnQueue::BASE_WAIT_COST;
-//   cost /= unit->getSpeed();
-//   queue.advance(cost);
+//   queue.advance(TurnQueue::turnCostFor(*unit));
 //
 // Typical call sequence each turn:
 //   1. getCurrentUnit()    — who acts now (may be dead; caller handles revive/skip)
@@ -89,7 +82,7 @@ public:
     void forceNext(Unit *unit);
 
     // The unit whose turn it is right now (front of the timeline).
-    // May return a dead unit — caller is responsible for revive/skip logic.
+    // May return a dead unit — caller is responsible for skipping it.
     // Returns nullptr when the timeline is empty (pre-combat, or no units
     // left) — callers must null-check.
     Unit *getCurrentUnit() const;

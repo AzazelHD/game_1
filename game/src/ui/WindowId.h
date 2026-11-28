@@ -56,6 +56,7 @@ enum class WindowId
     TavernQuestDetail,
     TavernRecruitList,
     TavernRecruitConfirm,
+    TavernRecruitInspect,
     TavernTalk,
 
     // Town — hub talk

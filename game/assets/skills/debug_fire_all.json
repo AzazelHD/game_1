@@ -1,0 +1,14 @@
+{
+  "id": "debug_fire_all",
+  "name": "Debug Fire All",
+  "description": "Debug skill: hit every enemy with a separate fire burst.",
+  "targetAllEnemies": true,
+  "neverMiss": true,
+  "visualOnHit": { "id": "fire", "duration": 0.6 },
+  "basePower": 15,
+  "isMagical": true,
+  "element": "fire",
+  "skillAccuracy": 100,
+  "mpCost": 0,
+  "effectTypes": ["damage"]
+}

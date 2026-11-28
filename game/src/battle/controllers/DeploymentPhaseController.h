@@ -2,6 +2,7 @@
 
 #include "battle/systems/DeploymentSystem.h"
 #include "battle/ui/DeploymentWindow.h"
+#include "battle/ui/UnitPanelWindow.h"
 #include "engine/math/Vec2.h"
 
 #include <vector>
@@ -69,12 +70,20 @@ public:
     [[nodiscard]] const DeploymentSystem &deployment() const { return m_deployment; }
     [[nodiscard]] const std::vector<Unit *> &previewUnits() const { return m_deploymentPreviewUnits; }
     [[nodiscard]] Unit *previewUnitAt(Vec2i pos) const;
+    // Objective / defeat-condition lines for the deployment right rail.
+    [[nodiscard]] DeploymentBriefing buildBriefing() const;
 
 private:
+    // The roster entry the left rail is currently showing: the unit whose facing
+    // is being picked, the held unit, or the selected roster entry.
+    [[nodiscard]] const DeploymentEntry *leftRailEntry() const;
     void syncDeploymentPreviewUnits();
     void refreshDeploymentWindow();
+    // Jumps the cursor onto the selected unit when that unit is already on the
+    // field (cycling onto a deployed unit should put you where it stands).
     void syncCursorToSelection();
-    void setUnitPanelPreviewFromEntry(const DeploymentEntry *entry);
+    void buildCarouselData();
+    void feedRosterCarousel();
     // Builds the combat participants from the current deployment and hands over
     // to processCurrentTurn(). `enemyOpens` holds the player's units back in the
     // opening turn order so an enemy acts first — tutorial-only.
@@ -92,4 +101,9 @@ private:
     DeploymentWindow *m_deploymentWindow = nullptr; // non-owning, lives on BattleState's UIManager stack
     bool m_isChoosingFacing = false;
     int m_facingChoiceInstanceId = -1;
+    // Cached roster carousel data (one per party entry, party order). Built once
+    // at deployment start so the rail never re-parses unit JSON every frame.
+    // `feedRosterCarousel()` copies it each frame and only flips the `placed`
+    // flag; `UnitPanelWindow::setRoster()` picks the visible three.
+    std::vector<RosterCarouselEntry> m_carouselData;
 };

@@ -70,6 +70,9 @@ public:
     // Progression
     void gainExp(int amount);
     int expToNextLevel() const;
+    // Restores persisted exp toward the next level (display only; levels are
+    // roster-driven). Clamped to [0, expToNextLevel()).
+    void setExp(int exp);
 
     // Grows the unit from its current level up to `targetLevel` by applying
     // levelUp() (stat growth) step by step. Used to rebuild a roster unit at

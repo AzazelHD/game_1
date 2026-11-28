@@ -84,7 +84,6 @@ private:
 
     // Data access
     const Gear *equippedGearAt(const SlotEntry &slot) const;
-    void setEquippedGearAt(const SlotEntry &slot, const Gear *gear);
     EquipmentLoadout loadoutWithoutSelectedSlot() const;
 
     // Rendering helpers
@@ -139,16 +138,11 @@ private:
     FocusGroup m_itemFocus;
     int m_candidateScroll = 0;
 
-    // Hold-to-repeat trackers (Part K) for SlotSelect and ItemSelect
-    // Up/Down navigation. A/D page jumps stay single-step.
+    // Hold-to-repeat trackers for SlotSelect and ItemSelect navigation.
     UIKeyRepeat m_slotUpRepeat;
     UIKeyRepeat m_slotDownRepeat;
-    UIKeyRepeat m_slotLeftRepeat;
-    UIKeyRepeat m_slotRightRepeat;
     UIKeyRepeat m_itemUpRepeat;
     UIKeyRepeat m_itemDownRepeat;
-    UIKeyRepeat m_itemLeftRepeat;
-    UIKeyRepeat m_itemRightRepeat;
     // Most recent update() dt, cached so handleInput() can drive the
     // repeat trackers (the engine dispatches handleInput before update
     // on the same frame).

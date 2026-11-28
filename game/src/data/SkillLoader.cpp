@@ -62,6 +62,10 @@ SkillData SkillLoader::load(const std::string &filePath)
     skill.mpCost = j.value("mpCost", 0);
     skill.castOncePerArea = j.value("castOncePerArea", false);
     skill.effectPerTarget = j.value("effectPerTarget", true);
+    skill.targetAllEnemies = j.value("targetAllEnemies", false);
+    skill.targetAllUnits = j.value("targetAllUnits", false);
+    if (skill.targetAllEnemies && skill.targetAllUnits)
+        throw std::runtime_error("Skill cannot target both all enemies and all units: " + filePath);
 
     skill.neverMiss = j.value("neverMiss", false);
 

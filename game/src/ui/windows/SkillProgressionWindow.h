@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ui/UIWindow.h"
+#include "ui/UIKeyRepeat.h"
 #include "engine/math/Vec2.h"
 #include "engine/ui/Button.h"
 #include "engine/ui/FocusGroup.h"
@@ -64,4 +65,7 @@ private:
     std::vector<const ProgressionSkillDefinition *> m_skills;
     std::vector<std::unique_ptr<Button>> m_rows;
     FocusGroup m_focus;
+    UIKeyRepeat m_upRepeat;
+    UIKeyRepeat m_downRepeat;
+    float m_lastDt = 0.f;
 };

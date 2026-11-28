@@ -38,7 +38,8 @@ void QuestLog::acceptAll()
 {
     ensureLoaded();
     for (const QuestDefinition &quest : m_catalog)
-        m_active[quest.id] = true;
+        if (!isCompleted(quest.id))
+            m_active[quest.id] = true;
 }
 
 void QuestLog::acceptAuto()
@@ -46,7 +47,7 @@ void QuestLog::acceptAuto()
     ensureLoaded();
     for (const QuestDefinition &quest : m_catalog)
     {
-        if (quest.offeredAtTavern)
+        if (quest.offeredAtTavern || isCompleted(quest.id))
             continue;
         m_active[quest.id] = true;
     }
@@ -174,6 +175,8 @@ bool QuestLog::fromJson(const nlohmann::json &j)
                 m_completed[entry.get<std::string>()] = true;
         }
     }
+    for (const auto &entry : m_completed)
+        m_active.erase(entry.first);
     return true;
 }
 

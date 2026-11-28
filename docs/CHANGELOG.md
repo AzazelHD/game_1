@@ -2,8 +2,203 @@
 
 All notable completed milestones for the TRPG game project.
 
-Each entry is keyed to its **commit**, ordered **newest first** by commit date.
-`git show <hash>` for details.
+Unreleased changes appear first; committed entries are ordered newest first by
+commit date. Use `git show <hash>` for details of committed entries.
+
+---
+
+## Unreleased — movement and target camera
+
+- The camera follows player and enemy walking animations on both axes, easing
+  toward the moving unit while remaining within map bounds.
+- AoE and global-skill confirmation focus the selected unit and follow Q/E
+  cycling instead of framing the blast tile or target-group center.
+- Target focus (cycling, hovered attack target, global-skill playback) now
+  centers the unit exactly, even past the map edge, instead of being clamped to
+  map bounds; the camera eases back inside afterwards.
+
+## Unreleased — camera refactor
+
+- Reused the height-adjusted tile projection across camera framing paths and
+  removed duplicate camera-context lookups. Framing behavior is unchanged.
+
+## Unreleased — targeting HUD
+
+- While aiming an attack or skill, the battle cursor shows the hovered unit
+  and its current HP in the target panel before locking the target. Damage
+  and hit predictions still appear after selection.
+
+## Unreleased — review and targeted cleanup
+
+- Shared the height-adjusted tile projection used by global-skill preview and
+  per-target camera playback; skill selection now reports missing runtime data.
+- Corrected the turn-cost documentation and refreshed the roadmap and current
+  regression checklist. Turn weights and gameplay balance are unchanged.
+
+## Unreleased — battle camera and all-enemy test skill
+
+- Global skills select all living enemies or all living units directly, without
+  a tile-selection step or range, height, or line-of-sight restrictions.
+  Playback frames each target. Confirmation now frames the selected target as
+  described in the newer entry above; Back returns to the skill menu.
+- Turns pan smoothly; human combat keeps the horizontal dead zone and
+  follows the cursor vertically. The newer movement-camera entry describes
+  walking-unit tracking.
+- Debug P toggles viewport-center and actor/target midpoint markers.
+- Super Unit's Debug Fire All targets every living enemy, supports Q/E
+  previews, and plays a procedural flame and damage on each target in sequence.
+  Larger target sets shorten per-target effect and hit pauses.
+
+## Unreleased — navigation, quests, camera and audio preparation
+
+- Inventory and shop wrap only on a fresh press at an endpoint; holding stops
+  there. Shop A/D jumps five rows; Q/E category filters remain planned.
+- Skill-list repeat timing is consistent; battle skill cancellation restores
+  the Skills row. Recruit candidates can be inspected with Tab.
+- Completed quests cannot be reactivated or rewarded twice, including after
+  loading an inconsistent save. Generic node battles remain replayable.
+- The journal displays full quest labels and a drawn completion checkmark.
+- Battle turns frame the active unit; ordinary targeting frames the chosen tile
+  and player actions frame the caster/target midpoint within camera bounds.
+  Global skills instead use the target group and then each individual target.
+- Added SDL mixer lifecycle, cached effect/music playback and live master/music
+  controls. No sound assets or event cues are assigned yet.
+
+## Unreleased — "Full-window combat HUD + deployment carousel"
+
+- Combat layout: the battle map now fills the whole window
+  (`BattleLayoutMode::Fullscreen`); side rails are **deployment-only**. The HUD
+  floats in design space over the battlefield: a compact actor card bottom-left
+  and a context panel bottom-right. The bottom-right panel is either the
+  action/skill menu or the target panel, never both. The layout flips before
+  the first combat frame, so there is no empty-rail flash.
+- Ordinary targeting: the first Enter locks the target (`AttackConfirm`);
+  for an AoE it lists every affected unit, `Q/E` cycles the focus, and the
+  focused target's prediction follows. A second Enter executes; Back unlocks.
+  An invalid/no-target cast keeps the existing small red error flash. Global
+  skills skip tile selection; the newer targeting HUD entry describes hover.
+- During movement/attack/skill playback (`BattleState::isActionPlaying()`) the
+  HUD, cursor, tile highlights, debug overlay and damage preview are hidden;
+  world VFX and floating damage numbers remain visible.
+- Deployment: the left rail is the **finite party carousel** — the selected
+  unit's card sits in the centre slot, with up to two previous and two next
+  units as compact rows. The window stops at the first/last unit (empty slots,
+  no wrap), so the card's position does not jump. Placed units stay in the
+  carousel, greyed with a check. The right rail is a large selected-unit art
+  placeholder; enemy hover, the enemy list and the briefing are deferred, and
+  turn order is hidden during deployment.
+- Battle menus: Action and Skills open as a compact **corner popup** in the
+  play field's bottom-right corner, with a label column and a separate
+  right-aligned MP cost column, so `Name (MP:n)` no longer ellipsises. It
+  closes when Move, Attack or Skill is chosen and shares the bottom-right
+  corner with the target panel. Tab still shows the highlighted skill's
+  description in the top battle text (and it clears when the menu closes).
+  `ButtonMenuWindow` gained `Item::cost` and `DockStyle::Corner`;
+  `BattleMenuController` builds cost metadata instead of folding it into the
+  label.
+- Turn queue: not displayed in the current floating HUD (deferred to a future
+  constant overlay). No save-format or gameplay changes.
+
+## Unreleased — "Framed layout M2: actor rail, turn queue and target card"
+
+- Battle menus: the Action and Skills menus now dock into the right rail (full rail width, vertically centred, long skill names ellipsised) and replace the turn queue while open. The floating bottom-right panel is gone from battle; `ButtonMenuWindow::setDockRect` replaces `setAnchorBounds`, and `BattleLayout` gained `rightRailInDesignSpace`. The Tab skill description still shows in the top battle text.
+
+- Fixed: the main menu now defaults to **New Game** when no campaign save exists.
+  A rebuilt menu used to keep its previous row index, so after deleting the last
+  save the cursor landed on Options (the row that inherited the old Load Game
+  slot). Cancelling the load list also leaves the cursor where it was.
+- Layout: side rails ~20 px narrower (`kRailFraction` 0.165, min 180, max 320). Camera map-edge slack is now per axis (`kMapEdgeMarginX` 48 / `kMapEdgeMarginY` 112; engine `Camera::setMapBoundsMargin(Vec2f)`), so compact maps no longer pan sideways between turns.
+- Cleanup: removed unreferenced code (`BattleSession::update`, `UIManager::popTop`/`hideById`, `BattleState::startStoryDialogue`, `BattleMenuController::openStatusMenu`/`showInspectWindowFromTemplate`, `UnitFactory::createUnitsFromSpawns`, `Grid::tryGetTile`, `ButtonMenuWindow::detailAt`, `UnitDetailWindow::setEquippedGearAt`) and the silent `catch (...)` fallbacks in deployment.
+- Deployment: placing a unit keeps the roster selection on it (no jump to the
+  first unplaced unit). Hover-driven selection was removed: Q/E onto a placed
+  unit moves the cursor there, and moving the cursor afterwards never changes
+  the selection. Both rails now reserve the same header band, so their content
+  shares one vertical centre. Cards show the XP bar for any roster unit (also
+  when targeted/hovered). Removed dead `swapGrabbedWithPlacedAt`/`selectInstance`.
+- Rails: glossary introduced (card = full info, banner = compact row). Enemies
+  during deployment are banners; the hovered one opens into a card and the rest
+  dim. The roster shows `Q`/`E` chevron hints only where it continues. Level
+  text is measured so "Lv 10" is no longer truncated to "L...". The turn queue
+  now starts at the acting unit (the off-by-one is gone), is centred
+  vertically, glows on the head row and tints every row of the acting unit
+  gold. Battle units now carry roster exp, so the XP bar reflects progress.
+- Fixed: the first Accept after Start Battle / Quit leaking into tactical input
+  (spurious action menu, including on top of the defeat overlay).
+
+- Deployment HUD: removed the "Deployment Phase" label and the key-hint line from
+  the viewport (only the placed/max counter remains). The right rail's enemies are
+  now a vertically centred column of sprite + name tiles that share the free
+  height (one enemy gets the maximum size, more shrink together); hovering one
+  dims the others and expands it with level, HP and MP. The briefing got a gap
+  under the heading, accent bars and a divider.
+
+- Battle action/skill menus now anchor to the **play field** (`playRectInDesignSpace`,
+  `ButtonMenuWindow::setAnchorBounds`) instead of the whole canvas, so they no
+  longer overlap the right rail's turn queue.
+- The first combat turn now starts from the normal update loop (`TurnState::Idle`)
+  instead of inside `startCombatPhase`, so the tutorial tip appears before an
+  enemy opening the duel moves. The tutorial welcome tip now explains the turn
+  queue.
+
+- Rail unit card is now proportion-driven: the sprite stage and portrait diameter
+  derive from the card's inner width (`Tuning::Rails::kSpriteAreaRatio` /
+  `kSpriteWidthRatio`), so the portrait fills most of the rail instead of sitting
+  at a fixed 72 px. Name / level / HP / MP / EXP re-flow under the larger sprite;
+  the whole card stays centred vertically. `kCardCoreHeight`, `kSpriteAreaHeight`
+  and `kPortraitDiameter` are gone (nothing hardcodes a card height any more).
+- An already-deployed unit's rail card dims **only the portrait**; name, level and
+  HP/MP bars stay at full brightness so the card is still readable.
+- Deployment left rail is now the **finite party roster** ("PARTY ROSTER"): three
+  visible entries (selected unit as a card, neighbours as compact rows), clamped
+  at the first/last unit, no wrap, no animation. Forced units (e.g. Aria on node 7)
+  are part of the roster. Q/E now stop at the ends. The ring carousel, its
+  scroll easing and `Tuning::Rails::Carousel` are removed.
+- Deployment right rail ("DEPLOYMENT"): victory / defeat lines from the battle
+  definition, then the enemies sorted by speed; the hovered enemy expands into
+  the full card. It no longer blanks when hovering your own unit.
+
+- Deployment: roster cycling (Q/E) now visits deployed units too. Landing on one
+  jumps the cursor to its tile and centres it on the left rail; Accept picks
+  it back up into the hand for repositioning (locked/forced placements refuse and
+  flash red). With empty hands, hovering one of your deployed units also moves the
+  selection onto it; moving the cursor off restores the last deployable selection.
+- Deployment: placing a unit no longer skips the next roster entry (the extra
+  `cycleSelection` after `placeGrabbed` is gone), and cycling while carrying a
+  unit still only visits deployable entries so the held unit is never duplicated.
+- Deployment: refusing an occupied tile now gives the standard red invalid flash
+  instead of silently doing nothing.
+
+- Minimalist rail redesign: one shared unit card (flat translucent surface, 2px
+  team-colour top line, muted caption, 44px portrait, name + level, slim HP
+  bar that shifts green/gold/red, MP bar, gold XP hairline). Actor adds the
+  action line and status pills; target adds large DAMAGE / HIT figures. Turn
+  order and enemy lists share a quieter row style (hairline heading, accent tick
+  on the next unit, muted levels).
+
+- Cursor movement: holding a direction now steps once, pauses
+  `Tuning::Cursor::kRepeatDelay` (0.35s), then repeats every `kRepeatInterval`
+  (0.12s); the previous repeat logic fired every frame once held. A direction
+  change counts as a fresh press.
+- Deployment right rail: replaced the tile availability/elevation card with an
+  "ENEMY FORCES" scouting list (shared row layout with the turn queue); a unit
+  under the cursor still shows its card.
+- `UnitPanelWindow` now renders directly in the native side rails. The left rail
+  shows the acting unit's debug-circle portrait, name, level/EXP bar, HP/MP,
+  status badges, and current action/skill. The right rail shows up to 15 upcoming
+  turns vertically, or a target card with level, HP and predicted DMG/ACC while
+  attack confirmation preview is active. The actor and target remain side by
+  side during an attack.
+- Reworked the rail cards as borderless, horizontal banners with a clean circular
+  debug portrait and a subtle team-color accent. The right-rail heading is now
+  "TURN ORDER".
+- During deployment the left banner follows the selected roster unit. The right
+  banner shows the unit under the cursor, or the hovered tile's open/occupied
+  status and elevation; turn-order content is hidden during deployment.
+- Rail state synchronizes before rendering, so the actor/target display is
+  current in the same frame. Existing modal-dialog hiding remains in place.
+- Placed deployment portraits now receive a translucent dark overlay instead of
+  a red X. Portraits without an image use the generated circle/initial fallback.
+- Added rail sizing constants to `game/src/config/UiTuning.h`; see `TUNING.md`.
 
 ---
 

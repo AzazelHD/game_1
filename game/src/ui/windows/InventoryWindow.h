@@ -52,11 +52,7 @@ private:
     // hold-to-repeat trackers.
     float m_lastDt = 0.f;
 
-    // Hold-to-repeat trackers for list navigation (Part K). The window
-    // also accepts page jumps via A/D; those remain single-step because
-    // they're intentional big moves, not continuous browsing.
+    // Hold-to-repeat trackers for list navigation.
     UIKeyRepeat m_upRepeat;
     UIKeyRepeat m_downRepeat;
-    UIKeyRepeat m_leftRepeat;
-    UIKeyRepeat m_rightRepeat;
 };

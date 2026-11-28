@@ -40,6 +40,9 @@ public:
     // Draw the preview box just below the vertical centre of the screen, so it
     // never covers a focused unit standing in the middle of the view.
     void render(Renderer *renderer, const Font *font) const;
+    int predictedDamage() const { return m_damage; }
+    float hitChance() const { return m_hitChance; }
+    bool dealsDamage() const { return m_dealsDamage; }
 
 private:
     bool m_visible = false;

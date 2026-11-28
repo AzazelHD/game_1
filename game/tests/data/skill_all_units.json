@@ -1,0 +1,7 @@
+{
+  "id": "test_all_units",
+  "name": "Test All Units",
+  "targetAllUnits": true,
+  "range": 1,
+  "heightTolerance": 0
+}

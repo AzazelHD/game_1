@@ -14,19 +14,3 @@ Unit *UnitFactory::createUnitFromJson(const std::string &jsonPath, Vec2i positio
 
     return new Unit(unitData, raceData, genderData, position);
 }
-
-std::vector<Unit *> UnitFactory::createUnitsFromSpawns(
-    const std::vector<GameTile *> &spawns,
-    const std::string &jsonTemplatePath,
-    int team)
-{
-    std::vector<Unit *> units;
-    for (GameTile *tile : spawns)
-    {
-        Vec2i pos(tile->col, tile->row);
-        Unit *unit = createUnitFromJson(jsonTemplatePath, pos, team);
-        if (unit)
-            units.push_back(unit);
-    }
-    return units;
-}

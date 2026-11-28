@@ -68,6 +68,7 @@ set(GAME_SOURCES
     src/systems/PartySystem.cpp
     src/systems/PartyContext.cpp
     src/systems/QuestLog.cpp
+    src/systems/AudioManager.cpp
     
     src/events/BattleEventSystem.cpp
 
@@ -170,6 +171,7 @@ set(GAME_SOURCES
     src/systems/PartySystem.h
     src/systems/PartyContext.h
     src/systems/QuestLog.h
+    src/systems/AudioManager.h
     
     src/settings/SettingsState.h
     src/settings/AudioSettings.h
@@ -226,7 +228,43 @@ target_include_directories(game PRIVATE
 target_link_libraries(game PRIVATE
     TRPG::engine
     SDL3::SDL3
+    SDL3_mixer::SDL3_mixer
 )
+
+if(BUILD_TESTING)
+    add_executable(game_tests
+        tests/GameTests.cpp
+        src/ui/UIKeyRepeat.cpp
+        src/systems/QuestLog.cpp
+        src/data/QuestLoader.cpp
+        src/battle/systems/BattleCameraController.cpp
+        src/renderer/BattleWorldProjection.cpp
+        src/battle/combat/PendingAttackController.cpp
+        src/battle/map/AttackRange.cpp
+        src/battle/map/Grid.cpp
+        src/battle/map/BattleMap.cpp
+        src/battle/unit/Unit.cpp
+        src/battle/unit/UnitProgression.cpp
+        src/battle/unit/SkillProgression.cpp
+        src/battle/unit/RecruitmentRules.cpp
+        src/inventory/EquipRules.cpp
+        src/data/SkillLoader.cpp
+        src/systems/AudioManager.cpp
+    )
+    target_include_directories(game_tests PRIVATE src ../engine/include)
+    target_link_libraries(game_tests PRIVATE TRPG::engine SDL3::SDL3 SDL3_mixer::SDL3_mixer)
+    if(WIN32)
+        add_custom_command(TARGET game_tests POST_BUILD
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different
+                $<TARGET_RUNTIME_DLLS:game_tests>
+                $<TARGET_FILE_DIR:game_tests>
+            COMMAND_EXPAND_LISTS)
+    endif()
+    add_test(NAME game_tests COMMAND game_tests)
+    set_tests_properties(game_tests PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        ENVIRONMENT "SDL_AUDIO_DRIVER=dummy")
+endif()
 
 # Automatically copy required runtime DLLs next to the executable on Windows.
 if(WIN32)

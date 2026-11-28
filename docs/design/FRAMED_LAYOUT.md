@@ -1,29 +1,51 @@
 # Framed Battle Layout — Persistent Rails + Crisp Play Field
 
-Status: **M1 implemented** (rails + crisp play field); **themed backdrop shipped (Tier 0/1)**; **camera dead zone shipped** (both phases, height-aware walkable-surface test, minimum-displacement pan, holds still on a board that fits); M2–M5 planned
+Status: **deployment framed** (rails + crisp play field, carousel + selected-unit
+art); **combat is now full-window** (no side rails, floating HUD cards over the
+map — see the revision note below and `BATTLE_HUD_V2.md`); **themed backdrop
+shipped (Tier 0/1)**; **camera dead zone shipped** (both phases, height-aware
+walkable-surface test, minimum-displacement pan, holds still on a board that
+fits); M2–M5 planned
 Scope: battle scene presentation (layout + render pipeline + HUD rails)
 Author: opencode (planning session)
 Doc type: implementation record + remaining plan (was `FRAMED_LAYOUT_PLAN.md`)
 
 ---
 
-## 1. Goal
+## Revision — combat moved to full-window
 
-Give the battle screen a deliberate **framed composition**: persistent side rails
-carrying game information, and a **crisp** battlefield between them — matching a
-"modern old-school TRPG" look (Hades / Slay the Spire / Darkest Dungeon /
-tactical-RPG sidebars) while keeping the existing FFTA-style mechanics untouched.
-
-This replaces the current "everything floats over the map" HUD and permanently
-removes the letterbox-bar problem (no black bars, no resolution-dependent
-decorative rails).
+The persistent side rails remain the **deployment** composition: the left rail
+is the finite party carousel and the right rail is a large placeholder showcase
+of the selected unit. Combat now switches `BattleLayoutMode` to **Fullscreen**:
+the world viewport is the whole window and the HUD floats over it in design
+space — a compact actor card bottom-left and a target panel bottom-right
+(action/skill menu shares that corner and never appears at the same time).
+There is no native rail overlay during combat. The rail-based combat
+description in sections 2–4 below is the original M1 plan and is kept as the
+decision record; it is superseded for combat by `BATTLE_HUD_V2.md`.
 
 ---
 
-## 2. Locked design decisions
+## 1. Goal
 
-1. **Rails are permanent.** They are a designed layout element, not leftover
-   space, so they exist at *every* resolution (no "0 rails" cases).
+Give the **deployment** screen a deliberate **framed composition**: persistent
+side rails carrying game information, and a **crisp** battlefield between them —
+matching a "modern old-school TRPG" look (Hades / Slay the Spire / Darkest
+Dungeon / tactical-RPG sidebars) while keeping the existing FFTA-style mechanics
+untouched.
+
+This originally replaced the "everything floats over the map" HUD. Combat has
+since moved back to a full-window battlefield with floating HUD cards; the
+framed layout is retained for deployment, where the roster and unit showcase
+benefit from dedicated space.
+
+---
+
+## 2. Locked design decisions (deployment)
+
+1. **Rails are permanent during deployment.** They are a designed layout element,
+   not leftover space, so they exist at *every* resolution during placement.
+   Combat uses the full window instead (no rails).
 2. **Play field is integer art scale.** The world renders at a whole number of
    device pixels per source texel → crisp, no shimmer, no visible scaling ratio.
    The battle camera's zoom carries `worldScale / artScale` (the exact ratio for
@@ -33,35 +55,40 @@ decorative rails).
    shrinking and showing more map).
 3. **No black bars.** The rails occupy the side regions; the world fills the
    middle. Full window usage.
-4. **One rule for rail content:** *left = who is acting; right = what is next /
-   what is happening.*
-   - **Left rail** = **Actor card**: the unit whose turn it is — portrait, name,
-     HP/MP, status icons, and the currently selected action/skill.
-   - **Right rail** = **Turn queue** (FFTA-style, top = next), which
-     **swaps to a Target card** while a skill/attack is aimed/resolving
-     (target portrait, HP, predicted DMG/ACC), and can read as a brief
-     **duel** (actor ⇄ target) on the strike.
-   - Enemy turns use the same rule (left = enemy actor, right = your unit as
-     target) — no special-casing.
-5. **Rail sizing:** ratio-based, ~**18% of window width** each side, clamped to
-   **[200, 340] px**, scaled by the UI scale. Always present; they shrink to the
-   floor rather than disappear.
+4. **One rule for deployment rail content:** *left = who I can place; right =
+   who I am looking at.*
+   - **Left rail** = **Party carousel**: the selected unit as a full card in the
+     centre slot, with up to two previous and two next units as compact rows.
+   - **Right rail** = **Selected-unit art showcase** (large placeholder
+     portrait + name/level). Enemy hover does nothing here for now; the old
+     enemy list/briefing is deferred.
+   - The original combat rail rule (left actor / right turn queue-or-target) is
+     superseded by the floating full-window HUD.
+5. **Rail sizing (deployment only):** ratio-based, ~**16.5% of window width**
+   each side, clamped to **[180, 320] px**, scaled by the UI scale. They shrink
+   to the floor rather than disappear during deployment; combat sets
+   `railW = 0`.
 
 ---
 
-## 3. Target layout
+## 3. Target layout (deployment)
 
 ```
 ┌───────────┬──────────────────────────────────┬───────────┐
 │  RAIL     │                                  │  RAIL     │
-│  ACTOR    │        PLAY FIELD                │  TURN     │
-│  card     │   (integer art scale, crisp)     │  QUEUE /  │
-│           │                                  │  TARGET   │
+│  PARTY    │        PLAY FIELD                │  SELECTED │
+│  CAROUSEL │   (integer art scale, crisp)     │  UNIT ART │
+│           │                                  │           │
 └───────────┴──────────────────────────────────┴───────────┘
 ```
 
-- `playRect` = window minus both rails; this is the **world viewport**.
-- Rails are drawn at **native resolution** (crisp, resolution-independent).
+Combat uses the **whole window** as the play field; its HUD is described in
+`BATTLE_HUD_V2.md`.
+
+- During deployment, `playRect` = window minus both rails; this is the **world
+  viewport**. During combat, `playRect` = the whole window.
+- Deployment rails are drawn at **native resolution** (crisp,
+  resolution-independent); combat has no native rail overlay.
 - **Shipped (Tier 0/1):** the *map's sky is drawn across the whole window*, so
   the battlefield reads as an island floating on the themed backdrop; the rails
   are a **vignette + hairline** over that sky rather than opaque panels, derived
@@ -126,7 +153,15 @@ this clean rather than patchwork.
 - Actor card (left) and Turn queue / Target card (right).
 - Reuse existing unit-panel logic — `UnitPanelWindow` already has
   `setSingle` / `setDuel` / `clearPanels` and `BattleState::syncUnitPanelWindow`
-  already drives actor/target/duel states.
+  already drives actor/target states. The actor card shows a debug-circle
+  portrait, name, level/EXP bar, HP/MP, status badges, and current action/skill.
+  The right rail lists up to 15 upcoming units vertically; a selected target
+  replaces the list with its portrait, level, HP, and predicted DMG/ACC when the
+  confirm preview is active. An attack keeps the actor on the left and target on
+  the right as a compact duel. Banners use a flat, frameless portrait treatment.
+  Deployment puts the selected roster unit on the left and the cursor tile's
+  occupant on the right; an empty tile shows an "ENEMY FORCES" scouting list
+  (name + level) instead of tile data or turn-order content. Rail presentation knobs live in `game/src/config/UiTuning.h`.
 
 ### 5.3 Menus / dialogs / tile-anchored overlays
 - Screen-anchored menus (action/skill/system/inspect) can remain letterboxed
@@ -198,8 +233,13 @@ this clean rather than patchwork.
   integer scale inside `playRect` (blitted 1:1); the rails are drawn as solid
   native panels with placeholder headers. *Result: the framed look + no shimmer
   at any size.* Rebuilt live on window resize.
-- **M2 — Rail content.** Actor card (left); Turn queue + Target card (right),
-  reusing existing panel logic.
+- **M2 — Rail content.** ✅ *Implemented.* Actor card on the left; right rail
+  shows up to 15 upcoming turns from top to bottom, or a target card (including
+  predicted damage/accuracy while the cast preview is active). Actor and target
+  remain side-by-side during a strike. Portraits currently use the generated
+  circle/initial placeholder for visual debugging. Deployment marks placed
+  roster portraits with a translucent dark overlay instead of a red X. Rail
+  sizing/tuning lives in `game/src/config/UiTuning.h`; see `TUNING.md`.
 - **M3 — Tile-anchored overlay migration.** DamagePreview / floating text / VFX
   into play-field space.
 - **M4 — Polish.** Ornamental frame, ambient rail backdrop, queue→target→duel

@@ -6,6 +6,7 @@
 
 #include <vector>
 #include <unordered_set>
+#include <optional>
 
 class Unit;
 class Grid;
@@ -28,9 +29,10 @@ public:
 
     bool empty() const { return m_targets.empty(); }
     Vec2i center() const { return m_center; }
-    Unit *focusedTarget();
+    Unit *focusedTarget() const;
     const std::vector<Unit *> &targets() const { return m_targets; }
     const std::unordered_set<Vec2i, Vec2iHash> &tiles() const { return m_tiles; }
+    std::optional<Vec2f> focusedTargetCenter(const BattleMap &map, int tileWidth, int tileHeight) const;
 
 private:
     std::vector<Unit *> m_targets;

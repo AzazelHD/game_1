@@ -61,6 +61,8 @@ UnitDetailWindow::UnitDetailWindow(WindowId id, const RosterUnit &rosterUnit, co
         const RaceData &raceData = getRaceData(data.race);
         const GenderData &genderData = getGenderData(data.gender);
         m_unit = std::make_unique<Unit>(data, raceData, genderData, Vec2i{0, 0});
+        if (!rosterUnit.customName.empty())
+            m_unit->setDisplayName(rosterUnit.customName);
         m_unit->bindEquipmentLoadout(m_loadout.get());
         m_unit->growToLevel(rosterUnit.level);
         m_unit->importRosterProgression(rosterUnit.skillPoints, rosterUnit.skills);
@@ -263,20 +265,6 @@ const Gear *UnitDetailWindow::equippedGearAt(const SlotEntry &slot) const
 
     const std::size_t index = static_cast<std::size_t>(slot.slot);
     return index < m_loadout->slots.size() ? m_loadout->slots[index] : nullptr;
-}
-
-void UnitDetailWindow::setEquippedGearAt(const SlotEntry &slot, const Gear *gear)
-{
-    if (slot.slot == GearSlot::Accessory)
-    {
-        if (slot.accessoryIndex >= 0 && slot.accessoryIndex < static_cast<int>(m_loadout->accessories.size()))
-            m_loadout->accessories[static_cast<std::size_t>(slot.accessoryIndex)] = gear;
-        return;
-    }
-
-    const std::size_t index = static_cast<std::size_t>(slot.slot);
-    if (index < m_loadout->slots.size())
-        m_loadout->slots[index] = gear;
 }
 
 EquipmentLoadout UnitDetailWindow::loadoutWithoutSelectedSlot() const
@@ -590,14 +578,8 @@ void UnitDetailWindow::handleInput(const Input &input)
             return;
         }
 
-        // Hold-to-repeat (Part K): Up/Down scroll the candidate list
-        // continuously; A/D page-jump (5 rows at a time), Tab details,
-        // Enter equip, X unequip, Back to SlotSelect. A/D uses the same
-        // initial-delay/interval tuning as W/S for a consistent feel.
         const bool upHit    = m_itemUpRepeat.tick(m_lastDt,    input.isKeyDown(KeyCode::Up)    || input.isKeyDown(KeyCode::W));
         const bool downHit  = m_itemDownRepeat.tick(m_lastDt,  input.isKeyDown(KeyCode::Down)  || input.isKeyDown(KeyCode::S));
-        const bool leftHit  = m_itemLeftRepeat.tick(m_lastDt,  input.isKeyDown(KeyCode::Left)  || input.isKeyDown(KeyCode::A));
-        const bool rightHit = m_itemRightRepeat.tick(m_lastDt, input.isKeyDown(KeyCode::Right) || input.isKeyDown(KeyCode::D));
 
         if (count > 0)
         {
@@ -608,16 +590,6 @@ void UnitDetailWindow::handleInput(const Input &input)
             else if (downHit)
             {
                 m_itemFocus.focusNext(); // FocusGroup wraps
-            }
-            else if (leftHit)
-            {
-                for (int step = 0; step < 5 && m_itemFocus.getSelectedIndex() > 0; ++step)
-                    m_itemFocus.focusPrevious();
-            }
-            else if (rightHit)
-            {
-                for (int step = 0; step < 5 && m_itemFocus.getSelectedIndex() < count - 1; ++step)
-                    m_itemFocus.focusNext();
             }
             else if (input.isKeyPressed(KeyCode::Details, false)) // Tab opens read-only description of the candidate (Part I)
             {
@@ -664,12 +636,8 @@ void UnitDetailWindow::update(float dt)
     m_lastDt = dt;
     m_slotUpRepeat.start(0.35f, 0.09f);
     m_slotDownRepeat.start(0.35f, 0.09f);
-    m_slotLeftRepeat.start(0.35f, 0.09f);
-    m_slotRightRepeat.start(0.35f, 0.09f);
     m_itemUpRepeat.start(0.35f, 0.09f);
     m_itemDownRepeat.start(0.35f, 0.09f);
-    m_itemLeftRepeat.start(0.35f, 0.09f);
-    m_itemRightRepeat.start(0.35f, 0.09f);
 }
 
 void UnitDetailWindow::render(Renderer *renderer) const
@@ -1112,7 +1080,7 @@ void UnitDetailWindow::renderItemSelectPanel(Renderer *renderer) const
         }
     }
 
-    const std::string itemHelp = "W/S: Select | A/D: Page | Tab: Details | X: Unequip | Enter: Equip | Esc: Back";
+    const std::string itemHelp = "W/S: Select | Tab: Details | X: Unequip | Enter: Equip | Esc: Back";
     renderer->renderTextInRect(m_font, itemHelp,
                                Rectf{contentX, panelY + kPanelH - outer.bottom - 22.0f, contentW, 22.0f},
                                UITheme::Info, HorizontalAlign::Center, VerticalAlign::Middle, false, false, false);

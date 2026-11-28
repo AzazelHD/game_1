@@ -22,6 +22,7 @@
 #include "battle/map/Pathfinder.h"
 #include "renderer/BattleRenderer.h"
 #include "renderer/BattleLayout.h"
+#include "config/GameConstants.h"
 #include "config/BattleCatalog.h"
 #include "config/UiTuning.h"
 #include "events/BattleEventSystem.h"
@@ -283,6 +284,20 @@ public:
 
     MenuContext makeMenuContext();
 
+    // Right rail in the UI design canvas (see rightRailInDesignSpace()). Kept
+    // as a generic menu-dock option; the battle action/skill menus now use a
+    // corner popup inside the play field instead.
+    [[nodiscard]] Rectf rightRailInUiSpace() const
+    {
+        return rightRailInDesignSpace(m_layout, GameConstants::VIEW_W, GameConstants::VIEW_H);
+    }
+
+    // The play field in the UI design canvas. The battle action/skill menu
+    // anchors its compact popup to this rect's bottom-right corner.
+    [[nodiscard]] Rectf playFieldInUiSpace() const
+    {
+        return playRectInDesignSpace(m_layout, GameConstants::VIEW_W, GameConstants::VIEW_H);
+    }
     void computeAttackRangeTiles();
 
     // Behaviors invoked by HumanTurnController / AttackResolutionController /
@@ -307,6 +322,7 @@ public:
                               Vec2i targetPos,
                               Unit *directTarget,
                               const SkillData *skill);
+    bool isGlobalTargetCameraReady();
 
     // Brief red flash for a refused cast (see m_invalidFlashTimer).
     // Public so HumanTurnController can trigger it when a locked tile turns out
@@ -339,6 +355,12 @@ private:
     // cursor is meaningless while an enemy (or an AI-autoplayed ally) is moving.
     bool isHumanTurn() const;
 
+    // True while the battlefield should be shown clean: a walk animation, a
+    // confirmed attack/skill resolution, or their lingering damage numbers.
+    // Combat HUD, cursor and tactical tile overlays are suppressed while this
+    // is true; world animation/VFX are not.
+    bool isActionPlaying() const;
+
 #ifdef _DEBUG
     // Autoplay state machine for player-team units (debug only).
     enum class AutoPlayPhase
@@ -354,6 +376,9 @@ private:
     StateMachine<Scene> &m_sm;
     Renderer *m_renderer = nullptr;
     DebugRenderer *m_debugRenderer = nullptr;
+#ifdef _DEBUG
+    bool m_showCameraDebug = false;
+#endif
     std::unique_ptr<BattleRenderer> m_battleRenderer;
     Texture *m_tileset = nullptr;
     // Owns the built-in combat VFX textures and keeps them registered with
@@ -560,13 +585,6 @@ private:
 
     void showDialogueFromEvent(const std::string &text);
     void spawnEnemyFromEvent(const std::string &templatePath);
-
-    // Starts a multi-beat scripted sequence with per-beat camera retargeting
-    // (see DialogueController). Distinct from showDialogueFromEvent(), which
-    // stays the single-line system-message path used by existing
-    // BattleEventSystem triggers. Called from BattleEventSystem::Callbacks
-    // lambdas set up in onEnter(), same as showDialogueFromEvent.
-    void startStoryDialogue(std::vector<DialogueBeat> beats, std::function<void()> onComplete = {});
 
     void finishEnemyAction();
     void resolveEnemyAttack(Unit &unit, Unit *target);

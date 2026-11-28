@@ -17,7 +17,7 @@ namespace UnitPortrait
         int team = 2;
         bool mirrored = false;
         bool transparent = false;
-        bool showPlacedMarker = false;
+        bool dimPortrait = false;
     };
 
     Rectf render(Renderer *renderer,

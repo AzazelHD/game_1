@@ -6,6 +6,7 @@
 #include "engine/renderer/Aligment.h"
 #include "engine/renderer/Font.h"
 #include "engine/renderer/Renderer.h"
+#include "config/UiTuning.h"
 #include "ui/UIScale.h"
 #include "ui/UITheme.h"
 #include "ui/WindowId.h"
@@ -29,11 +30,33 @@ namespace
     constexpr float kHintGap = 6.0f;
     constexpr float kHintH = 20.0f;
 
+    // Compact corner popup (battle action/skill menus). Anchored to the play
+    // field's bottom-right corner: label column and cost column only, so the
+    // right rail keeps the turn queue. Width/margin knobs live in
+    // Tuning::Rails.
+    constexpr float kCornerRowH = 30.0f;
+    constexpr float kCornerRowGap = 2.0f;
+    constexpr float kCornerPad = 10.0f;
+    constexpr float kCornerHintH = 18.0f;
+
     std::string clipLabel(const std::string &label)
     {
         if (static_cast<int>(label.size()) <= kMaxLabelChars)
             return label;
         return label.substr(0, kMaxLabelChars - 3) + "...";
+    }
+
+    std::string fitLabel(Renderer *renderer, const Font *font, const std::string &label, float maxW)
+    {
+        if (renderer->measureText(font, label).x <= maxW)
+            return label;
+        for (size_t keep = label.size(); keep > 1; --keep)
+        {
+            std::string candidate = label.substr(0, keep - 1) + "...";
+            if (renderer->measureText(font, candidate).x <= maxW)
+                return candidate;
+        }
+        return label.substr(0, 1);
     }
 }
 
@@ -94,15 +117,11 @@ void ButtonMenuWindow::handleInput(const Input &input)
     if (m_items.empty())
         return;
 
-    const bool upDown = input.isKeyDown(KeyCode::Up) || input.isKeyDown(KeyCode::Left) ||
-                        input.isKeyDown(KeyCode::W) || input.isKeyDown(KeyCode::A);
-    const bool downDown = input.isKeyDown(KeyCode::Down) || input.isKeyDown(KeyCode::Right) ||
-                          input.isKeyDown(KeyCode::S) || input.isKeyDown(KeyCode::D);
+    const bool upDown = input.isKeyDown(KeyCode::Up) || input.isKeyDown(KeyCode::W);
+    const bool downDown = input.isKeyDown(KeyCode::Down) || input.isKeyDown(KeyCode::S);
 
-    const bool upFresh = input.isKeyPressed(KeyCode::Up, false) || input.isKeyPressed(KeyCode::Left, false) ||
-                         input.isKeyPressed(KeyCode::W, false) || input.isKeyPressed(KeyCode::A, false);
-    const bool downFresh = input.isKeyPressed(KeyCode::Down, false) || input.isKeyPressed(KeyCode::Right, false) ||
-                           input.isKeyPressed(KeyCode::S, false) || input.isKeyPressed(KeyCode::D, false);
+    const bool upFresh = input.isKeyPressed(KeyCode::Up, false) || input.isKeyPressed(KeyCode::W, false);
+    const bool downFresh = input.isKeyPressed(KeyCode::Down, false) || input.isKeyPressed(KeyCode::S, false);
 
     const bool upRepeat = m_upRepeat.tick(m_lastDt, upDown);
     const bool downRepeat = m_downRepeat.tick(m_lastDt, downDown);
@@ -207,13 +226,6 @@ bool ButtonMenuWindow::hasDetails() const
                        [](const Item &item) { return !item.detail.empty(); });
 }
 
-std::string ButtonMenuWindow::detailAt(int index) const
-{
-    if (index < 0 || index >= static_cast<int>(m_items.size()))
-        return {};
-    return m_items[static_cast<std::size_t>(index)].detail;
-}
-
 ButtonMenuWindow::MenuGeometry ButtonMenuWindow::computeGeometry(float ui, int count, float itemH) const
 {
     const float itemSpacing = kItemSpacing * ui;
@@ -225,14 +237,28 @@ ButtonMenuWindow::MenuGeometry ButtonMenuWindow::computeGeometry(float ui, int c
 
     // Non-scrollable menus grow until the content just fits (small breathing
     // margin); scrollable ones stay bounded and roll the extra rows instead.
-    const float growCap = GameConstants::VIEW_H - 8.0f * ui;
-    const float scrollCap = GameConstants::VIEW_H - 40.0f * ui;
+    // A docked panel is bounded by its dock, not by the window.
+    const float dockCap = m_docked ? std::max(itemH, m_dock.h - 2.0f * pad) : 0.0f;
+    const float growCap = m_docked ? dockCap : GameConstants::VIEW_H - 8.0f * ui;
+    const float scrollCap = m_docked ? dockCap : GameConstants::VIEW_H - 40.0f * ui;
     const bool isScrollMenu = m_scrollable || naturalH > growCap;
     const float menuH = isScrollMenu ? std::min(naturalH, scrollCap) : naturalH;
     const int visibleCount = isScrollMenu
                                  ? std::max(1, static_cast<int>((menuH - 2.0f * pad + itemSpacing) / (itemH + itemSpacing)))
                                  : count;
     return {menuH, visibleCount, isScrollMenu};
+}
+
+int ButtonMenuWindow::cornerVisibleRows(float ui, float boundsH) const
+{
+    const float pad = kCornerPad * ui;
+    const float gap = kCornerRowGap * ui;
+    const float margin = Tuning::Rails::kActionMenuMargin * ui;
+    const float hintH = m_hintLine.empty() ? 0.0f : kCornerHintH * ui;
+    const float rowH = std::max(kCornerRowH * ui, m_lastItemH);
+    const float maxH = std::min(boundsH - 2.0f * margin, Tuning::Rails::kActionMenuMaxHeight * ui);
+    const float usable = std::max(rowH, maxH - 2.0f * pad - hintH);
+    return std::max(1, static_cast<int>((usable + gap) / (rowH + gap)));
 }
 
 void ButtonMenuWindow::keepSelectionVisible()
@@ -243,6 +269,21 @@ void ButtonMenuWindow::keepSelectionVisible()
 
     UIScale::refresh();
     const float ui = UIScale::factor();
+
+    if (m_docked && m_dockStyle == DockStyle::Corner)
+    {
+        const int visible = cornerVisibleRows(ui, m_dock.h);
+        const int selected = m_focus.getSelectedIndex();
+        if (selected < 0)
+            return;
+        if (selected < m_scroll)
+            m_scroll = selected;
+        if (selected >= m_scroll + visible)
+            m_scroll = selected - visible + 1;
+        m_scroll = std::clamp(m_scroll, 0, std::max(0, count - visible));
+        return;
+    }
+
     const int visible = std::max(1, count);
     const float itemH = std::max(kItemH * ui, m_lastItemH);
     const MenuGeometry geo = computeGeometry(ui, visible, itemH);
@@ -288,6 +329,13 @@ void ButtonMenuWindow::render(Renderer *renderer) const
     // grows vertically when the font gets bigger.
     const float fontH = renderer->measureText(m_font, "Ag").y;
     const float itemH = std::max(kItemH * ui, fontH + 6.0f * ui);
+    m_lastItemH = itemH;
+
+    if (m_docked && m_dockStyle == DockStyle::Corner)
+    {
+        renderCorner(renderer, ui, itemH);
+        return;
+    }
 
     // Width from the widest label + selection markers + padding. No large
     // fixed floor — short labels (Move/Attack) should get a small box;
@@ -297,24 +345,42 @@ void ButtonMenuWindow::render(Renderer *renderer) const
     const float markerW = renderer->measureText(m_font, ">").x;
     const float xGlyphW = hasDeleteMode() ? renderer->measureText(m_font, "X").x : 0.0f;
     const float deleteGutter = hasDeleteMode() ? xGlyphW + 2.0f * pad : 0.0f;
-    float maxTextW = 0.0f;
-    for (const Item &item : m_items)
-        maxTextW = std::max(maxTextW, renderer->measureText(m_font, clipLabel(item.label)).x);
-    const float menuW = std::max(kMinMenuW * ui,
-                                 maxTextW + 2.0f * (markerW + markerGap) + 2.0f * pad + deleteGutter);
+    const float markerSpace = markerW + markerGap;
+
+    float menuW = 0.0f;
+    std::vector<std::string> labels;
+    labels.reserve(m_items.size());
+    if (m_docked)
+    {
+        menuW = m_dock.w - 2.0f * pad;
+        const float labelW = menuW - 2.0f * pad - 2.0f * markerSpace - deleteGutter;
+        for (const Item &item : m_items)
+            labels.push_back(fitLabel(renderer, m_font, item.label, labelW));
+    }
+    else
+    {
+        float maxTextW = 0.0f;
+        for (const Item &item : m_items)
+        {
+            labels.push_back(id() == WindowId::WorldMapJournal ? item.label : clipLabel(item.label));
+            maxTextW = std::max(maxTextW, renderer->measureText(m_font, labels.back()).x);
+        }
+        menuW = std::max(kMinMenuW * ui, maxTextW + 2.0f * markerSpace + 2.0f * pad + deleteGutter);
+    }
 
     const int count = static_cast<int>(m_items.size());
-    m_lastItemH = itemH;
     const MenuGeometry geo = computeGeometry(ui, count, itemH);
     const float menuH = geo.menuH;
     const int start = geo.isScrollMenu ? std::clamp(m_scroll, 0, std::max(0, count - 1)) : 0;
     const int end = std::min(count, start + std::max(1, geo.visibleCount));
 
-    const float panelX = m_centerX             ? (GameConstants::VIEW_W - menuW) * 0.5f
+    const float panelX = m_docked             ? m_dock.x + pad
+                         : m_centerX          ? (GameConstants::VIEW_W - menuW) * 0.5f
                          : m_useCustomPanelPos ? m_panelPos.x
                          : m_anchorBottomRight ? (GameConstants::VIEW_W - menuW - m_bottomRightMargin.x * ui)
                                                : (GameConstants::VIEW_W - menuW) * 0.5f;
-    const float panelY = (m_useCustomPanelPos || m_centerX) ? m_panelPos.y
+    const float panelY = m_docked                           ? m_dock.y + (m_dock.h - menuH) * 0.5f
+                         : (m_useCustomPanelPos || m_centerX) ? m_panelPos.y
                          : m_anchorBottomRight              ? (GameConstants::VIEW_H - menuH - m_bottomRightMargin.y * ui)
                                                             : (GameConstants::VIEW_H - menuH) * 0.5f;
 
@@ -334,13 +400,12 @@ void ButtonMenuWindow::render(Renderer *renderer) const
                             : selected    ? UITheme::SelectedText
                                           : UITheme::Text;
 
-        const std::string clipped = clipLabel(item.label);
+        const std::string &clipped = labels[i];
         const Vec2f textSize = renderer->measureText(m_font, clipped);
 
         // Reserve marker-gutter space on BOTH sides regardless of alignment
         // — Left/Right align still show "> label <" markers when selected,
         // so both sides need room even though the text itself hugs one side.
-        const float markerSpace = markerW + markerGap;
         const Rectf textRect =
             (m_textAlign == TextAlign::Center)
                 ? Rectf{panelX, y, menuW - deleteGutter, itemH}
@@ -375,6 +440,19 @@ void ButtonMenuWindow::render(Renderer *renderer) const
         const float textY = aligned.y;
 
         renderer->renderText(m_font, clipped.c_str(), aligned, color, false, false, false);
+
+        if (item.completed)
+        {
+            const float size = std::min(itemH * 0.65f, renderer->measureText(m_font, "  ").x);
+            const float iconY = y + (itemH - size) * 0.5f;
+            renderer->setDrawColor(Color{35, 155, 75, 255});
+            renderer->fillRect(Rectf{baseX, iconY, size, size});
+            renderer->setDrawColor(Color{255, 255, 255, 255});
+            renderer->drawLine(Vec2f{baseX + size * 0.2f, iconY + size * 0.5f},
+                               Vec2f{baseX + size * 0.42f, iconY + size * 0.72f});
+            renderer->drawLine(Vec2f{baseX + size * 0.42f, iconY + size * 0.72f},
+                               Vec2f{baseX + size * 0.82f, iconY + size * 0.25f});
+        }
 
         if (selected)
         {
@@ -425,5 +503,112 @@ void ButtonMenuWindow::render(Renderer *renderer) const
         const Rectf hintRect{panelX, panelY + menuH + kHintGap * ui, menuW, kHintH * ui};
         const Vec2f hintPos = renderer->alignInRect(hintRect, hintSize, HorizontalAlign::Center, VerticalAlign::Top);
         renderer->renderText(m_font, m_hintLine.c_str(), hintPos, kHintColor, false, false, false);
+    }
+}
+
+void ButtonMenuWindow::renderCorner(Renderer *renderer, float ui, float itemH) const
+{
+    const float pad = kCornerPad * ui;
+    const float gap = kCornerRowGap * ui;
+    const float margin = Tuning::Rails::kActionMenuMargin * ui;
+    const float rowH = std::max(kCornerRowH * ui, itemH);
+    const float hintH = m_hintLine.empty() ? 0.0f : kCornerHintH * ui;
+
+    const int count = static_cast<int>(m_items.size());
+    const int visible = cornerVisibleRows(ui, m_dock.h);
+    const int shown = std::min(count, visible);
+
+    float labelW = 0.0f;
+    float costW = 0.0f;
+    for (const Item &item : m_items)
+    {
+        labelW = std::max(labelW, renderer->measureText(m_font, item.label).x);
+        costW = std::max(costW, renderer->measureText(m_font, item.cost).x);
+    }
+
+    const float maxW = std::max(Tuning::Rails::kActionMenuMinWidth * ui,
+                                std::min(m_dock.w - 2.0f * margin, Tuning::Rails::kActionMenuMaxWidth * ui));
+    const float labelRowW = 2.0f * pad + 18.0f * ui + labelW +
+                            (costW > 0.0f ? costW + 14.0f * ui : 0.0f);
+    const float hintW = m_hintLine.empty()
+                            ? 0.0f
+                            : renderer->measureText(m_font, m_hintLine).x + 2.0f * pad;
+    const float panelW = std::clamp(std::max(labelRowW, hintW),
+                                    Tuning::Rails::kActionMenuMinWidth * ui, maxW);
+
+    const float listH = static_cast<float>(shown) * rowH +
+                        static_cast<float>(std::max(0, shown - 1)) * gap;
+    const float panelH = 2.0f * pad + listH + hintH;
+    const float panelX = m_dock.x + m_dock.w - margin - panelW;
+    const float panelY = m_dock.y + m_dock.h - margin - panelH;
+
+    const float rowX = panelX + pad;
+    const float rowW = panelW - 2.0f * pad;
+    const float costColumnW = costW > 0.0f ? costW + 10.0f * ui : 0.0f;
+    const float textW = std::max(0.0f, rowW - 18.0f * ui - costColumnW);
+
+    renderer->setBlendMode(Renderer::BlendMode::Blend);
+    renderer->setDrawColor(UITheme::Panel);
+    renderer->fillRect(Rectf{panelX, panelY, panelW, panelH});
+    renderer->setDrawColor(UITheme::Gold);
+    renderer->fillRect(Rectf{panelX, panelY, panelW, 2.0f});
+    renderer->setDrawColor(UITheme::Border);
+    renderer->drawRect(Rectf{panelX, panelY, panelW, panelH});
+
+    const int start = std::clamp(m_scroll, 0, std::max(0, count - shown));
+    float y = panelY + pad;
+    for (int i = start; i < start + shown; ++i)
+    {
+        const Item &item = m_items[i];
+        const bool selected = (i == m_focus.getSelectedIndex() && item.enabled);
+
+        if (selected)
+        {
+            renderer->setDrawColor(UITheme::SelectedBG);
+            renderer->fillRect(Rectf{rowX, y, rowW, rowH});
+            renderer->setDrawColor(UITheme::Gold);
+            renderer->fillRect(Rectf{rowX, y, 2.0f, rowH});
+        }
+
+        const Color color = !item.enabled ? Color{130, 130, 130, 255}
+                            : selected    ? UITheme::SelectedText
+                                          : UITheme::Text;
+
+        if (selected)
+        {
+            const Vec2f markerSize = renderer->measureText(m_font, ">");
+            renderer->renderText(m_font, ">",
+                                 Vec2f{rowX + 4.0f * ui, y + (rowH - markerSize.y) * 0.5f},
+                                 color, false, false, false);
+        }
+
+        const std::string label = fitLabel(renderer, m_font, item.label, textW);
+        const Vec2f labelSize = renderer->measureText(m_font, label);
+        renderer->renderText(m_font, label.c_str(),
+                             Vec2f{rowX + 18.0f * ui, y + (rowH - labelSize.y) * 0.5f},
+                             color, false, false, false);
+
+        if (!item.cost.empty())
+        {
+            const Vec2f costSize = renderer->measureText(m_font, item.cost);
+            renderer->renderText(m_font, item.cost.c_str(),
+                                 Vec2f{rowX + rowW - costSize.x - 4.0f * ui,
+                                       y + (rowH - costSize.y) * 0.5f},
+                                 selected ? UITheme::SelectedText : kHintColor,
+                                 false, false, false);
+        }
+
+        y += rowH + gap;
+    }
+
+    if (!m_hintLine.empty())
+    {
+        const Vec2f hintSize = renderer->measureText(m_font, m_hintLine);
+        const Rectf hintRect{panelX + pad, panelY + panelH - pad - hintH,
+                             panelW - 2.0f * pad, hintH};
+        const Vec2f hintPos = renderer->alignInRect(hintRect, hintSize,
+                                                    HorizontalAlign::Right, VerticalAlign::Middle);
+        renderer->renderText(m_font, m_hintLine.c_str(), hintPos, kHintColor,
+                             false, false, false);
     }
 }

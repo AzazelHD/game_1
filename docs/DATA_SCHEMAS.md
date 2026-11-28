@@ -88,6 +88,13 @@ Parsed by `SkillLoader` into `SkillData`.
 - `skillAccuracy` (int, default: `100`)
 - `range` (int, default: `1`)
 - `area` (int, default: `0`)
+- `targetAllEnemies` (bool, default: `false`) — targets every living unit
+  on a different team.
+- `targetAllUnits` (bool, default: `false`) — targets every living unit,
+  including the caster and allies. Do not set both global flags.
+  Global skills ignore range, height, line of sight and `area`, skip tile
+  selection, and go directly to confirmation. With no valid targets the skill
+  is refused. Q/E cycles previews and playback starts with the focused target.
 - `mpCost` (int, default: `0`)
 - `castOncePerArea` (bool, default: `false`)
 - `effectPerTarget` (bool, default: `true`) — visual/animation pacing:
@@ -108,11 +115,12 @@ Parsed by `SkillLoader` into `SkillData`.
   the duration, which is what lets a lethal effect have a death animation.
   - As a string: `"visualOnHit": "skull"` (duration defaults to 1.0s).
   - As an object:
-    - `id` (string) — effect id from `CombatVfxLibrary` (`combat_vfx::*`)
+    - `id` (string) — effect id from `CombatVfxLibrary` or `fire`
     - `duration` (float, seconds, default `1.0`)
-  - Effect ids must name an entry in the built-in VFX table
-    (`src/battle/systems/CombatVfxLibrary.cpp`); an unknown id falls back to the
-    default expanding ring.
+  - `fire` is a procedural flame; other effect ids name an entry in the built-in
+    VFX table (`src/battle/systems/CombatVfxLibrary.cpp`). Unknown ids fall
+    back to the default expanding ring. Global per-target effects and
+    between-hit pauses shorten with target count, capped at 55% of normal.
 - `neverMiss` (bool, default: `false`) — **debug/scripted only.** The skill
   always lands: evasion, the defender's facing bonus and terrain evasion are all
   bypassed, and the preview reports 100% accuracy.

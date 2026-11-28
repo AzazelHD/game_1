@@ -34,8 +34,10 @@ ButtonMenuWindow *BattleMenuController::pushButtonMenu(WindowId id,
     menu->setFont(FontManager::instance().get(FontRole::Body));
     menu->setTextAlign(config.textAlign);
 
-    if (config.anchorBottomRight)
-        menu->setAnchorBottomRight(config.bottomRightMargin);
+    if (config.cornerPopup)
+        menu->setDockRect(m_owner.playFieldInUiSpace(), ButtonMenuWindow::DockStyle::Corner);
+    else if (config.dockRight)
+        menu->setDockRect(m_owner.rightRailInUiSpace());
     else
         menu->clearPanelPosition();
 
@@ -47,7 +49,7 @@ ButtonMenuWindow *BattleMenuController::pushButtonMenu(WindowId id,
     std::vector<ButtonMenuWindow::Item> uiItems;
     uiItems.reserve(items.size());
     for (const auto &item : items)
-        uiItems.push_back({.label = item.label, .enabled = item.enabled, .detail = item.detail});
+        uiItems.push_back({.label = item.label, .enabled = item.enabled, .detail = item.detail, .cost = item.cost});
     menu->setItems(std::move(uiItems));
 
     return menu;
@@ -155,9 +157,15 @@ void BattleMenuController::showBattleMenu(bool canMove, bool canAttack, bool can
 
     ButtonMenuConfig config;
     config.textAlign = ButtonMenuWindow::TextAlign::Left;
-    config.anchorBottomRight = true;
-    config.bottomRightMargin = Vec2f{16.0f, 16.0f};
-    pushButtonMenu(WindowId::BattleActionMenu, config, m_actionMenuItems);
+    config.cornerPopup = true;
+    auto *menu = pushButtonMenu(WindowId::BattleActionMenu, config, m_actionMenuItems);
+    if (m_restoreSkillsSelection)
+    {
+        for (int i = 0; i < static_cast<int>(m_actionMenuItems.size()); ++i)
+            if (m_actionMenuItems[i].label == "Skills")
+                menu->setInitialSelectedIndex(i);
+        m_restoreSkillsSelection = false;
+    }
 }
 
 void BattleMenuController::selectWait()
@@ -221,38 +229,51 @@ void BattleMenuController::showSkillMenu()
         if (skill.isBasicAttack)
             continue;
 
-        std::string label = skill.name + " (MP:" + std::to_string(skill.mpCost) + ")";
+        std::string label = skill.name;
+        std::string cost = std::to_string(skill.mpCost) + " MP";
         bool canUse = active->getCurrentMp() >= skill.mpCost;
 
         m_skillMenuItems.push_back(BattleMenuItem{
             .label = label,
             .enabled = canUse,
+            .detail = skill_effects::describeSkillDetail(skill),
+            .cost = cost,
             .onSelect = [this, skillId, menuIndex, active]()
             {
                 m_lastSkillUnit = active;
                 m_lastSkillIndex = static_cast<int>(menuIndex);
                 auto ctx = m_owner.makeMenuContext();
                 auto it = ctx.skillDB.find(skillId);
-                if (it != ctx.skillDB.end())
+                Unit *caster = ctx.session.getCurrentUnit();
+                if (it == ctx.skillDB.end() || !caster)
                 {
-                    if (Unit *active = ctx.session.getCurrentUnit())
-                        ctx.currentRangeRule =
-                            it->second.toRangeRuleFor(active->getAtkRange(), active->getJump());
-                    ctx.selectedSkillId = skillId;
-                    m_owner.computeAttackRangeTiles();
+                    LOG_ERROR("Battle", "Cannot select skill %s without an active unit and skill data", skillId.c_str());
+                    m_owner.flashInvalidTarget();
+                    return;
                 }
-                if (Unit *active = ctx.session.getCurrentUnit())
-                    ctx.cursor.setPosition(active->getPosition());
-                ctx.humanTurnPhase = BattleState::HumanTurnPhase::AttackTarget;
+                ctx.currentRangeRule = it->second.toRangeRuleFor(caster->getAtkRange(), caster->getJump());
+                ctx.selectedSkillId = skillId;
+                m_owner.computeAttackRangeTiles();
+                ctx.cursor.setPosition(caster->getPosition());
+                if (it->second.targetsAll())
+                {
+                    m_owner.preparePendingAttack(caster, caster->getPosition(), nullptr, &it->second);
+                    if (ctx.attackResolution.pendingAttack().empty())
+                    {
+                        ctx.selectedSkillId.clear();
+                        m_owner.flashInvalidTarget();
+                        return;
+                    }
+                    ctx.attackResolution.pendingSkillId() = skillId;
+                    ctx.humanTurnPhase = BattleState::HumanTurnPhase::AttackConfirm;
+                }
+                else
+                    ctx.humanTurnPhase = BattleState::HumanTurnPhase::AttackTarget;
                 ctx.topBattleText.clear();
                 m_skillDetailVisible = false;
                 ctx.uiManager.popById(WindowId::BattleSkillMenu);
                 m_owner.battleMenu().closeAllMenus();
-            },
-            // Revealed with Details (Tab) on the highlighted row. The riders
-            // matter before you commit, and there is nowhere else for them:
-            // the damage preview only shows damage and accuracy.
-            .detail = skill_effects::describeSkillDetail(skill)});
+            }});
         ++menuIndex;
     }
 
@@ -262,11 +283,11 @@ void BattleMenuController::showSkillMenu()
 
     ButtonMenuConfig config;
     config.textAlign = ButtonMenuWindow::TextAlign::Left;
-    config.anchorBottomRight = true;
+    config.cornerPopup = true;
     ButtonMenuWindow *menu = pushButtonMenu(WindowId::BattleSkillMenu, config, m_skillMenuItems);
-    menu->setInitialSelectedIndex(m_lastSkillIndex);
     if (menu->hasDetails())
-        menu->setHintLine("Tab: Details");
+        menu->setHintLine("Tab: info    Esc: back");
+    menu->setInitialSelectedIndex(m_lastSkillIndex);
     m_owner.maybeShowTutorialTip(BattleState::TutorialTip::Skill);
 }
 
@@ -340,37 +361,6 @@ void BattleMenuController::showStatusMenu(Unit *unit)
     if (!unit)
         return;
     showInspectWindow(unit);
-}
-
-void BattleMenuController::openStatusMenu(Unit *unit)
-{
-    showStatusMenu(unit);
-    Input::instance().consumeKey(KeyCode::Accept);
-}
-
-void BattleMenuController::showInspectWindowFromTemplate(const std::string &templatePath)
-{
-    // For a roster unit that hasn't been placed yet there's no live Unit
-    // object to inspect — build the same effective stats a live Unit would
-    // have (race/gender bonuses applied) from its template instead.
-    try
-    {
-        const UnitData templateData = UnitLoader::load(templatePath);
-        const RaceData &raceData = getRaceData(templateData.race);
-        const GenderData &genderData = getGenderData(templateData.gender);
-        const Unit previewUnit(templateData, raceData, genderData, Vec2i{0, 0});
-
-        auto ctx = m_owner.makeMenuContext();
-        ctx.uiManager.popById(WindowId::BattleInspect);
-        auto *inspect = ctx.uiManager.push<UnitDetailWindow>(
-            WindowId::BattleInspect, previewUnit, PartyContext::instance().gearCatalog());
-        inspect->setFont(FontManager::instance().get(FontRole::Body));
-        m_inspectWindow = inspect;
-    }
-    catch (...)
-    {
-        // Template failed to load — nothing sensible to show.
-    }
 }
 
 void BattleMenuController::openUnitInspectMenu(Unit *unit)
@@ -466,7 +456,8 @@ bool BattleMenuController::handleUIEvent(const UIEvent &event, Unit *active)
         return true;
     }
 
-    if (event.windowId == WindowId::BattleSkillMenu && event.type == UIEventType::ActionSelected)
+    if (event.windowId == WindowId::BattleSkillMenu && event.type == UIEventType::ActionSelected &&
+        event.actionId != ActionId::Details)
     {
         const int index = event.index;
         if (index < 0 || index >= static_cast<int>(m_skillMenuItems.size()))
@@ -526,6 +517,9 @@ bool BattleMenuController::handleUIEvent(const UIEvent &event, Unit *active)
         // battle action menu underneath instead.
         ctx.uiManager.popById(WindowId::BattleSkillMenu);
         ctx.selectedSkillId.clear();
+        ctx.topBattleText.clear();
+        m_skillDetailVisible = false;
+        m_restoreSkillsSelection = true;
         m_owner.openBattleMenu(m_owner.canActiveUnitMove(), active && !active->hasActed(), true, KeyCode::Back);
         return true;
     }

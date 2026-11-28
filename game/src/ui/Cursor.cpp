@@ -1,5 +1,6 @@
 // game_1/src/ui/Cursor.cpp
 #include "ui/Cursor.h"
+#include "config/UiTuning.h"
 #include "engine/input/Input.h"
 #include "engine/input/KeyCode.h"
 #include <algorithm>
@@ -15,39 +16,30 @@ void Cursor::update(int cols, int rows, float dt)
 
     if (!moving)
     {
-        // No input — reset repeat state.
-        m_repeatTimer = 0.0f;
-        m_wasMoving = false;
+        m_heldDelta = {0, 0};
+        m_nextStepIn = 0.0f;
         return;
     }
 
-    bool doMove = false;
-
-    if (!m_wasMoving)
+    bool step = false;
+    if (delta.x != m_heldDelta.x || delta.y != m_heldDelta.y)
     {
-        // First frame of movement — fire immediately.
-        doMove = true;
-        m_repeatTimer = 0.0f;
-        m_wasMoving = true;
+        m_heldDelta = delta;
+        m_nextStepIn = Tuning::Cursor::kRepeatDelay;
+        step = true;
     }
     else
     {
-        // Key held — advance repeat timer.
-        m_repeatTimer += dt;
-
-        const float threshold =
-            (m_repeatTimer < k_repeatDelay)
-                ? k_repeatDelay
-                : k_repeatDelay + k_repeatInterval *
-                                      static_cast<int>((m_repeatTimer - k_repeatDelay) / k_repeatInterval + 1);
-
-        if (m_repeatTimer >= threshold - k_repeatInterval)
-            doMove = true;
+        m_nextStepIn -= dt;
+        if (m_nextStepIn <= 0.0f)
+        {
+            m_nextStepIn += Tuning::Cursor::kRepeatInterval;
+            step = true;
+        }
     }
 
-    if (doMove)
+    if (step)
     {
-        // Apply delta and clamp to grid bounds.
         m_pos.x = std::max(0, std::min(cols - 1, m_pos.x + delta.x));
         m_pos.y = std::max(0, std::min(rows - 1, m_pos.y + delta.y));
     }

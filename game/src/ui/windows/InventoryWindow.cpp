@@ -96,33 +96,20 @@ void InventoryWindow::handleInput(const Input &input)
 {
     const int count = static_cast<int>(m_rows.size());
 
-    // The four key-repeat trackers drive continuous Up/Down navigation
-    // and continuous A/D page-jumps (Part K). All four use the same
-    // initial-delay / interval tuning so the feel is consistent.
     const bool upHit    = m_upRepeat.tick(m_lastDt,    input.isKeyDown(KeyCode::Up)    || input.isKeyDown(KeyCode::W));
     const bool downHit  = m_downRepeat.tick(m_lastDt,  input.isKeyDown(KeyCode::Down)  || input.isKeyDown(KeyCode::S));
-    const bool leftHit  = m_leftRepeat.tick(m_lastDt,  input.isKeyDown(KeyCode::Left)  || input.isKeyDown(KeyCode::A));
-    const bool rightHit = m_rightRepeat.tick(m_lastDt, input.isKeyDown(KeyCode::Right) || input.isKeyDown(KeyCode::D));
+    const bool upFresh = input.isKeyPressed(KeyCode::Up, false) || input.isKeyPressed(KeyCode::W, false);
+    const bool downFresh = input.isKeyPressed(KeyCode::Down, false) || input.isKeyPressed(KeyCode::S, false);
 
     if (count > 0)
     {
-        if (upHit)
+        if (upHit && (upFresh || m_focus.getSelectedIndex() > 0))
         {
             m_focus.focusPrevious(); // FocusGroup wraps
         }
-        else if (downHit)
+        else if (downHit && (downFresh || m_focus.getSelectedIndex() < count - 1))
         {
             m_focus.focusNext(); // FocusGroup wraps
-        }
-        else if (leftHit)
-        {
-            for (int step = 0; step < 5 && m_focus.getSelectedIndex() > 0; ++step)
-                m_focus.focusPrevious();
-        }
-        else if (rightHit)
-        {
-            for (int step = 0; step < 5 && m_focus.getSelectedIndex() < count - 1; ++step)
-                m_focus.focusNext();
         }
 
         const int current = m_focus.getSelectedIndex();
@@ -147,8 +134,6 @@ void InventoryWindow::update(float dt)
     m_lastDt = dt;
     m_upRepeat.start(0.35f, 0.09f);
     m_downRepeat.start(0.35f, 0.09f);
-    m_leftRepeat.start(0.35f, 0.09f);
-    m_rightRepeat.start(0.35f, 0.09f);
 }
 
 void InventoryWindow::render(Renderer *renderer) const
@@ -284,7 +269,7 @@ void InventoryWindow::render(Renderer *renderer) const
     }
 
     // Footer Hint
-    renderer->renderTextInRect(m_font, "W/S: Navigate | A/D: Page | Esc: Back",
+    renderer->renderTextInRect(m_font, "W/S: Navigate | Esc: Back",
                                Rectf{contentX, panelY + kPanelH - outer.bottom - kFooterH, contentW, kFooterH},
                                UITheme::Info,
                                HorizontalAlign::Center, VerticalAlign::Middle,

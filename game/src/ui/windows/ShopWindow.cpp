@@ -148,15 +148,30 @@ void ShopWindow::handleInput(const Input &input)
 
     const bool upHit = m_upRepeat.tick(m_lastDt, input.isKeyDown(KeyCode::Up) || input.isKeyDown(KeyCode::W));
     const bool downHit = m_downRepeat.tick(m_lastDt, input.isKeyDown(KeyCode::Down) || input.isKeyDown(KeyCode::S));
+    const bool leftHit = m_leftRepeat.tick(m_lastDt, input.isKeyDown(KeyCode::Left) || input.isKeyDown(KeyCode::A));
+    const bool rightHit = m_rightRepeat.tick(m_lastDt, input.isKeyDown(KeyCode::Right) || input.isKeyDown(KeyCode::D));
+    const bool upFresh = input.isKeyPressed(KeyCode::Up, false) || input.isKeyPressed(KeyCode::W, false);
+    const bool downFresh = input.isKeyPressed(KeyCode::Down, false) || input.isKeyPressed(KeyCode::S, false);
+    // Q/E are reserved for future category filters.
 
     if (count > 0)
     {
         const int selected = m_focus.getSelectedIndex();
 
-        if (upHit)
+        if (upHit && (upFresh || selected > 0))
             m_focus.focusPrevious(); // FocusGroup wraps
-        else if (downHit)
+        else if (downHit && (downFresh || selected < count - 1))
             m_focus.focusNext(); // FocusGroup wraps
+        else if (leftHit)
+        {
+            for (int i = 0; i < 5 && m_focus.getSelectedIndex() > 0; ++i)
+                m_focus.focusPrevious();
+        }
+        else if (rightHit)
+        {
+            for (int i = 0; i < 5 && m_focus.getSelectedIndex() < count - 1; ++i)
+                m_focus.focusNext();
+        }
 
         const int current = m_focus.getSelectedIndex();
         if (current < m_scroll)
@@ -201,6 +216,8 @@ void ShopWindow::update(float dt)
     m_lastDt = dt;
     m_upRepeat.start(0.35f, 0.09f);
     m_downRepeat.start(0.35f, 0.09f);
+    m_leftRepeat.start(0.35f, 0.09f);
+    m_rightRepeat.start(0.35f, 0.09f);
 }
 
 void ShopWindow::render(Renderer *renderer) const
@@ -408,7 +425,7 @@ void ShopWindow::render(Renderer *renderer) const
 
     // Footer Hint
     const char *confirmHint = (m_mode == Mode::Buy) ? "Enter: Buy" : "Enter: Sell";
-    renderer->renderTextInRect(m_font, std::string("W/S: Navigate | ") + confirmHint + " | Esc: Back",
+    renderer->renderTextInRect(m_font, std::string("W/S: Navigate | A/D: 5 rows | ") + confirmHint + " | Esc: Back",
                                Rectf{contentX, panelY + kPanelH - outer.bottom - kFooterH, contentW, kFooterH},
                                UITheme::Info,
                                HorizontalAlign::Center, VerticalAlign::Middle,

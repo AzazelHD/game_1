@@ -532,7 +532,7 @@ void WorldMapState::collectNodeEvents(int nodeId)
     int victoryQuestCount = 0;
     for (const QuestDefinition &quest : log.all())
     {
-        if (quest.objective.nodeId != nodeId || !log.isActive(quest.id))
+        if (quest.objective.nodeId != nodeId || !log.isActive(quest.id) || log.isCompleted(quest.id))
             continue;
 
         if (quest.objective.type == QuestObjectiveType::VictoryAtNode)
@@ -865,7 +865,16 @@ void WorldMapState::handleTavernEvent(const UIEvent &event)
             PartyContext &ctx = PartyContext::instance();
             ctx.ensureInitialized();
 
-            if (ctx.gold() < candidate.cost)
+            if (event.actionId == ActionId::Details)
+            {
+                RosterUnit preview;
+                preview.templatePath = candidate.templatePath;
+                preview.customName = candidate.customName;
+                auto *inspect = m_uiManager.push<UnitDetailWindow>(
+                    WindowId::TavernRecruitInspect, preview, ctx.gearCatalog());
+                inspect->setFont(FontManager::instance().get(FontRole::Body));
+            }
+            else if (ctx.gold() < candidate.cost)
             {
                 auto *dialog = m_uiManager.push<DialogWindow>(WindowId::WorldMapNodeInfo);
                 dialog->setFont(FontManager::instance().get(FontRole::Body));
@@ -1052,7 +1061,7 @@ void WorldMapState::refreshTavernRecruitList()
             continue;
 
         std::string label = candidate.customName + " — " + std::to_string(candidate.cost) + "g";
-        items.push_back(ButtonMenuWindow::Item{.id = ActionId::Recruit, .label = std::move(label), .enabled = true});
+        items.push_back(ButtonMenuWindow::Item{.id = ActionId::Recruit, .label = std::move(label), .enabled = true, .detail = "Inspect"});
         m_tavernCandidateIndexes.push_back(candidateIndex);
     }
 
@@ -1073,6 +1082,7 @@ void WorldMapState::refreshTavernRecruitList()
         m_tavernRecruitWindow->centerHorizontally(true);
     }
     m_tavernRecruitWindow->setItems(std::move(items));
+    m_tavernRecruitWindow->setHintLine("Tab: inspect");
 }
 
 void WorldMapState::openTavernTalk()
@@ -1295,6 +1305,11 @@ void WorldMapState::processUIEvents()
     auto events = m_uiManager.drainEvents();
     for (const UIEvent &event : events)
     {
+        if (event.windowId == WindowId::TavernRecruitInspect && event.type == UIEventType::ActionCanceled)
+        {
+            m_uiManager.popById(WindowId::TavernRecruitInspect);
+            continue;
+        }
         if (event.windowId == WindowId::WorldMapNodeMenu)
         {
             if (event.type == UIEventType::ActionCanceled)
@@ -1756,12 +1771,12 @@ void WorldMapState::openJournal()
 
         std::string label;
         if (completed)
-            label = "[done] ";
+            label = "   ";
         else
             label = "[...] ";
         label += q.title;
 
-        items.push_back(ButtonMenuWindow::Item{.id = ActionId::None, .label = std::move(label), .enabled = true});
+        items.push_back(ButtonMenuWindow::Item{.id = ActionId::None, .label = std::move(label), .enabled = true, .completed = completed});
         m_journalQuestIndexes.push_back(static_cast<int>(i));
     }
 

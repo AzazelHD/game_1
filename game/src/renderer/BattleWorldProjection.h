@@ -16,6 +16,9 @@ struct TileMapData;
 // sprites agree.
 namespace battleworld
 {
+    Vec2f tileSurfaceIso(Vec2i tilePos, Vec2f tileSize, float height);
+    Vec2f tileSurfaceIso(const BattleMap &map, Vec2i tilePos, int tileWidth, int tileHeight);
+
     struct AnchorContext
     {
         const Camera &camera;

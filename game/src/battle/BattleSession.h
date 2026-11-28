@@ -68,9 +68,6 @@ public:
     // TurnQueue pointers stay valid.
     void replaceUnit(Unit *dead, const UnitSpawn &spawn);
 
-    // Called every frame by BattleState. Drives turn logic.
-    void update(float dt);
-
     // Current battle result.
     BattleResult getResult() const { return m_result; }
     BattleVictoryRule m_victoryRule{};

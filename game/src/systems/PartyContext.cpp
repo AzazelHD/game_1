@@ -87,7 +87,7 @@ void PartyContext::resetForNewGame()
     seedDebugInventoryWithTestGear();
 #endif
 
-    m_questLog.ensureLoaded();
+    m_questLog.fromJson(nlohmann::json::object());
     m_questLog.acceptAuto();
 
     m_controlsTutorialShown = false;

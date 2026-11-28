@@ -116,4 +116,7 @@ private:
     std::vector<PendingHitResult> m_pendingHitResults;
     std::size_t m_pendingHitIndex = 0;
     bool m_pendingAnyDied = false;
+    bool m_advancePending = false;
+    bool m_globalTargets = false;
+    float m_pacingScale = 1.0f;
 };

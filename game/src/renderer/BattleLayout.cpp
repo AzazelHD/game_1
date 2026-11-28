@@ -20,12 +20,24 @@ namespace
     constexpr float kBaselineViewH = Tuning::Layout::kBaselineViewH;
 }
 
-BattleLayout computeBattleLayout(int outW, int outH)
+BattleLayout computeBattleLayout(int outW, int outH, BattleLayoutMode mode)
 {
     BattleLayout layout;
     layout.output = Vec2i{outW, outH};
+    layout.mode = mode;
     if (outW <= 0 || outH <= 0)
         return layout;
+
+    const int artScale = static_cast<int>(std::floor(static_cast<float>(outH) / kBaselineViewH));
+    layout.artScale = std::clamp(artScale, 1, 8);
+    layout.worldScale = std::max(static_cast<float>(outH) / kBaselineViewH, 1.0f);
+
+    if (mode == BattleLayoutMode::Fullscreen)
+    {
+        layout.railW = 0;
+        layout.playRect = Recti{0, 0, outW, outH};
+        return layout;
+    }
 
     int rail = static_cast<int>(std::lround(static_cast<float>(outW) * kRailFraction));
     rail = std::clamp(rail, kRailMin, kRailMax);
@@ -33,11 +45,36 @@ BattleLayout computeBattleLayout(int outW, int outH)
     rail = std::min(rail, outW / 4);
 
     layout.railW = rail;
-
-    const int artScale = static_cast<int>(std::floor(static_cast<float>(outH) / kBaselineViewH));
-    layout.artScale = std::clamp(artScale, 1, 8);
-    layout.worldScale = std::max(static_cast<float>(outH) / kBaselineViewH, 1.0f);
-
     layout.playRect = Recti{rail, 0, outW - 2 * rail, outH};
     return layout;
+}
+
+Rectf rightRailInDesignSpace(const BattleLayout &layout, float designW, float designH)
+{
+    const float outW = static_cast<float>(layout.output.x);
+    const float outH = static_cast<float>(layout.output.y);
+    if (outW <= 0.0f || outH <= 0.0f || designW <= 0.0f || designH <= 0.0f)
+        return Rectf{0.0f, 0.0f, 0.0f, 0.0f};
+
+    const float scale = std::min(outW / designW, outH / designH);
+    const float offsetX = (outW - designW * scale) * 0.5f;
+    const float left = (static_cast<float>(layout.playRect.x + layout.playRect.w) - offsetX) / scale;
+    const float right = (outW - offsetX) / scale;
+    return Rectf{left, 0.0f, right - left, designH};
+}
+
+Rectf playRectInDesignSpace(const BattleLayout &layout, float designW, float designH)
+{
+    const float outW = static_cast<float>(layout.output.x);
+    const float outH = static_cast<float>(layout.output.y);
+    if (outW <= 0.0f || outH <= 0.0f || designW <= 0.0f || designH <= 0.0f)
+        return Rectf{0.0f, 0.0f, designW, designH};
+
+    // Same uniform letterbox the renderer applies to the design canvas.
+    const float scale = std::min(outW / designW, outH / designH);
+    const float offsetX = (outW - designW * scale) * 0.5f;
+
+    const float left = std::max(0.0f, (static_cast<float>(layout.playRect.x) - offsetX) / scale);
+    const float right = std::min(designW, (static_cast<float>(layout.playRect.x + layout.playRect.w) - offsetX) / scale);
+    return Rectf{left, 0.0f, std::max(0.0f, right - left), designH};
 }

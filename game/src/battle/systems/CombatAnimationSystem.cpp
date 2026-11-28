@@ -10,6 +10,7 @@
 #include "engine/renderer/Texture.h"
 
 #include <algorithm>
+#include <array>
 #include <cmath>
 #include <cstdint>
 #include <memory>
@@ -66,6 +67,36 @@ namespace
 
         drawCircle(outer, color);
         drawCircle(inner, color);
+    }
+
+    void drawFlame(Renderer *renderer, Vec2f center, float size, float alpha)
+    {
+        const auto shape = [&](const auto &points, FColor color)
+        {
+            std::vector<Renderer::Vertex> vertices;
+            std::vector<int> indices;
+            vertices.push_back(Renderer::Vertex{center, color});
+            for (const Vec2f point : points)
+                vertices.push_back(Renderer::Vertex{center + point * size, color});
+            for (int i = 1; i <= static_cast<int>(points.size()); ++i)
+            {
+                indices.push_back(0);
+                indices.push_back(i);
+                indices.push_back(i == static_cast<int>(points.size()) ? 1 : i + 1);
+            }
+            renderer->drawGeometry(vertices, indices);
+        };
+        renderer->setBlendMode(Renderer::BlendMode::Blend);
+        shape(std::array<Vec2f, 9>{Vec2f{0.0f, 0.55f}, Vec2f{-0.42f, 0.40f},
+                                   Vec2f{-0.52f, 0.05f}, Vec2f{-0.36f, -0.30f},
+                                   Vec2f{-0.28f, -0.08f}, Vec2f{0.05f, -0.75f},
+                                   Vec2f{0.16f, -0.35f}, Vec2f{0.40f, -0.18f},
+                                   Vec2f{0.48f, 0.25f}},
+              FColor{1.0f, 0.30f, 0.02f, alpha});
+        shape(std::array<Vec2f, 6>{Vec2f{0.0f, 0.49f}, Vec2f{-0.25f, 0.31f},
+                                   Vec2f{-0.24f, 0.07f}, Vec2f{0.05f, -0.34f},
+                                   Vec2f{0.12f, -0.08f}, Vec2f{0.29f, 0.25f}},
+              FColor{1.0f, 0.82f, 0.10f, alpha});
     }
 }
 
@@ -130,6 +161,14 @@ void CombatAnimationSystem::render(Renderer *renderer, const battleworld::Anchor
                                  : Vec2f{viewport.x * 0.5f, viewport.y * 0.5f};
 
         const auto vis = m_visuals.find(ev.id);
+        if (ev.id == "fire")
+        {
+            const float alpha = std::min(1.0f, p / 0.25f) * std::min(1.0f, (1.0f - p) / 0.35f);
+            Vec2f center = anchor;
+            center.y -= halfTH * (2.0f + p * 0.6f);
+            drawFlame(renderer, center, halfTW * 1.2f, alpha);
+            continue;
+        }
         if (vis != m_visuals.end() && vis->second.sprite && vis->second.motion == SpriteMotion::FadeInHoldRise)
         {
             // Sit at the middle of the unit rather than its feet: a 0.5H iso

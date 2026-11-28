@@ -50,4 +50,5 @@ private:
     ButtonMenuWindow *m_saveListWindow = nullptr;
     std::vector<int> m_saveListSlotIndexes;
     int m_pendingDeleteSlotIndex = -1;
+    bool m_mainMenuItemsDirty = false;
 };

@@ -18,6 +18,7 @@
   "speed": 20,
   "skills": [
     "debug_oneshot",
+    "debug_fire_all",
     "slash",
     "fireball",
     "heal",

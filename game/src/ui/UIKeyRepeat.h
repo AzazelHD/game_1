@@ -51,7 +51,6 @@ public:
 
 private:
     bool  m_wasDown = false;
-    bool  m_initialFired = false;
     float m_initialDelay = 0.35f;
     float m_interval = 0.09f;
     float m_heldFor = 0.f;

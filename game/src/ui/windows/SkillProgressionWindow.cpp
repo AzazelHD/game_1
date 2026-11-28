@@ -144,12 +144,14 @@ void SkillProgressionWindow::cancelPending()
 
 void SkillProgressionWindow::handleInput(const Input &input)
 {
-    if (input.isKeyPressed(KeyCode::Up, false) || input.isKeyPressed(KeyCode::W, false))
+    const bool up = m_upRepeat.tick(m_lastDt, input.isKeyDown(KeyCode::Up) || input.isKeyDown(KeyCode::W));
+    const bool down = m_downRepeat.tick(m_lastDt, input.isKeyDown(KeyCode::Down) || input.isKeyDown(KeyCode::S));
+    if (up)
     {
         cancelPending();
         m_focus.focusPrevious();
     }
-    else if (input.isKeyPressed(KeyCode::Down, false) || input.isKeyPressed(KeyCode::S, false))
+    else if (down)
     {
         cancelPending();
         m_focus.focusNext();
@@ -178,7 +180,9 @@ void SkillProgressionWindow::handleInput(const Input &input)
 
 void SkillProgressionWindow::update(float dt)
 {
-    (void)dt;
+    m_lastDt = dt;
+    m_upRepeat.start(0.35f, 0.09f);
+    m_downRepeat.start(0.35f, 0.09f);
 }
 
 void SkillProgressionWindow::render(Renderer *renderer) const

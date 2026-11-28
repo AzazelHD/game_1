@@ -42,33 +42,13 @@ public:
     bool grabUnit(int instanceId);
     void releaseGrabbed();
     bool placeGrabbed(Vec2i pos);
-    // Swaps the grabbed unit into the tile currently occupied by another
-    // placed unit: the tile's occupant is unplaced and becomes the new
-    // grabbed unit, while the previously-grabbed unit is placed onto that
-    // tile. Returns false (no-op) if nothing is grabbed, or if pos isn't
-    // occupied by one of YOUR placed units (deployedEntryAt only ever
-    // returns your own entries — enemy/ally/neutral preview units live in
-    // a separate list BattleState owns, never touched here).
-    bool swapGrabbedWithPlacedAt(Vec2i pos);
     bool unplaceUnit(int instanceId);
     // Updates the facing stored on a placed (deployed) unit. Returns false
     // if instanceId isn't on the field.
     bool setFacing(int instanceId, IsoDirection facing);
 
-    void cycleSelection(int delta);
+    void cycleSelection(int delta, bool includePlaced = true);
     const DeploymentEntry *selectedEntry() const;
-
-    // True when the roster selection points at a unit that's already on the
-    // field and nothing is currently grabbed — in that state the cursor is
-    // meant to stay pinned to that unit's tile rather than move freely
-    // (there's nothing to "browse" for; Accept re-grabs it to relocate).
-    bool isSelectionLocked() const
-    {
-        if (hasGrabbedUnit())
-            return false;
-        const DeploymentEntry *entry = selectedEntry();
-        return entry && isUnitPlaced(entry->instanceId);
-    }
 
     const DeploymentEntry *grabbedEntry() const;
 

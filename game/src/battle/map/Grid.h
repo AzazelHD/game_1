@@ -47,9 +47,6 @@ public:
     [[nodiscard]] int getWidth() const;
     [[nodiscard]] int getHeight() const;
 
-    // SAFE ACCESS (no exceptions, returns nullptr if invalid)
-    [[nodiscard]] const Tile *tryGetTile(Vec2i pos) const;
-
     // Movement helper (centralized cost access)
     [[nodiscard]] int getMoveCost(Vec2i from, Vec2i to) const;
 

@@ -7,16 +7,6 @@
 #include <algorithm>
 #include <utility>
 
-void UIManager::popTop()
-{
-    if (!m_stack.empty())
-    {
-        if (m_stack.back())
-            m_stack.back()->OnExitTransition();
-        m_stack.pop_back();
-    }
-}
-
 void UIManager::popById(WindowId id)
 {
     auto it = std::find_if(m_stack.rbegin(), m_stack.rend(),
@@ -30,18 +20,6 @@ void UIManager::popById(WindowId id)
     if (*eraseIt)
         (*eraseIt)->OnExitTransition();
     m_stack.erase(eraseIt);
-}
-
-void UIManager::hideById(WindowId id)
-{
-    for (auto &window : m_stack)
-    {
-        if (window && window->id() == id)
-        {
-            window->setVisible(false);
-            return;
-        }
-    }
 }
 
 bool UIManager::hasWindow(WindowId id) const

@@ -31,13 +31,11 @@ public:
 private:
     Vec2i m_pos = {0, 0};
 
-    // Key-repeat state — first move fires immediately on press,
-    // then after k_repeatDelay seconds fires every k_repeatInterval seconds.
-    float m_repeatTimer = 0.0f;
-    bool m_wasMoving = false;
-
-    static constexpr float k_repeatDelay = 0.3f;    // seconds before repeat starts
-    static constexpr float k_repeatInterval = 0.1f; // seconds between repeat moves
+    // Hold-to-repeat: the first step fires on press, then after
+    // Tuning::Cursor::kRepeatDelay one step per kRepeatInterval while held.
+    // A direction change counts as a fresh press.
+    Vec2i m_heldDelta = {0, 0};
+    float m_nextStepIn = 0.0f;
 
     // Returns the movement delta this frame based on current input state.
     [[nodiscard]] Vec2i readMovementInput() const;

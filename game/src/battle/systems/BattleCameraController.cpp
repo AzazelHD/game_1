@@ -3,6 +3,10 @@
 #include "config/UiTuning.h"
 #include "engine/math/MathUtils.h"
 #include "engine/renderer/Camera.h"
+#include "renderer/BattleWorldProjection.h"
+#ifdef _DEBUG
+#include "engine/renderer/Renderer.h"
+#endif
 
 #include <algorithm>
 #include <cmath>
@@ -15,6 +19,8 @@ namespace
     constexpr float kEaseTau = Tuning::Camera::kEaseTau;
     // A correction counts as finished once the camera is this close (iso units).
     constexpr float kSettleEpsilon = 0.5f;
+    constexpr float kQuickFocusTau = 0.08f;
+    constexpr float kGlobalFocusTolerancePixels = 6.0f;
 
     [[nodiscard]] bool isValid(Vec2i tile) { return tile.x >= 0 && tile.y >= 0; }
 
@@ -41,20 +47,28 @@ namespace
         camera.clampToBounds();
     }
 
-    // Returns true once the camera sits on `target`, or is held short of it by
-    // the map bounds (another step would not move it).
-    bool easeOffsetTo(Camera &camera, Vec2f target, float dt)
+    // Clamp the destination before easing so a pinned axis does not stop
+    // movement on an axis that can still pan. `confined == false` centres
+    // exactly, even if that shows space past the map edge. Easing is not
+    // re-clamped: it stays between current and target, so a camera left outside
+    // the bounds eases back instead of snapping.
+    bool easeOffsetTo(Camera &camera, Vec2f target, float dt, float tau = kEaseTau,
+                      bool confined = true)
     {
-        const float ease = 1.0f - std::exp(-std::max(dt, 0.0f) / kEaseTau);
+        if (confined)
+        {
+            Camera bounded = camera;
+            setClampedOffset(bounded, target);
+            target = bounded.getOffset();
+        }
+        const float ease = 1.0f - std::exp(-std::max(dt, 0.0f) / tau);
         const Vec2f current = camera.getOffset();
-        const Vec2f desired = current + (target - current) * ease;
-        setClampedOffset(camera, desired);
+        camera.setOffset(current + (target - current) * ease);
 
         const Vec2f after = camera.getOffset();
-        const bool pinned = after.x != desired.x || after.y != desired.y;
         const bool reached = std::abs(after.x - target.x) < kSettleEpsilon &&
                              std::abs(after.y - target.y) < kSettleEpsilon;
-        return pinned || reached;
+        return reached;
     }
 
     // On-screen rectangle of a tile's WALKABLE FLOOR SURFACE: the diamond
@@ -143,12 +157,60 @@ bool BattleCameraController::update(float dt, Camera &camera, Vec2f viewSize,
         return false;
     }
 
+    if (!ctx.followMovement)
+        m_lastMovementIso.reset();
     trackScriptedBeat(camera, ctx);
 
     if (ctx.dialogueActive)
     {
+        m_lastMovementIso.reset();
         if (isValid(ctx.speakerTile))
             glideTo(camera, viewSize, ctx.tileSize, ctx.speakerTile, dt);
+        return false;
+    }
+
+    if (ctx.followMovement)
+    {
+        Vec2f iso = tileToIso(ctx.followTile, static_cast<int>(ctx.tileSize.x),
+                              static_cast<int>(ctx.tileSize.y));
+        iso.y -= ctx.followHeight * ctx.tileSize.y * 0.5f;
+        // Follow the motion itself while easing any initial framing error.
+        if (m_lastMovementIso)
+            setClampedOffset(camera, camera.getOffset() + iso - *m_lastMovementIso);
+        m_lastMovementIso = iso;
+        m_turnFocus.reset();
+        m_returningToBeat = false;
+        easeOffsetTo(camera, offsetCentredOn(camera, viewSize, iso), dt, kQuickFocusTau);
+        return false;
+    }
+
+    if (m_turnFocus && (ctx.phase != Phase::Free || ctx.frameActionMidpoint || ctx.centerOnIso ||
+                        ctx.centerCursor ||
+                        (m_cancelTurnFocusOnCursorChange && ctx.cursorTile != *m_turnFocus)))
+        m_turnFocus.reset();
+    if (m_turnFocus)
+    {
+        const Vec2f iso = battleworld::tileSurfaceIso(
+            *m_turnFocus, ctx.tileSize, static_cast<float>(m_turnFocusHeight));
+        if (easeOffsetTo(camera, offsetCentredOn(camera, viewSize, iso), dt))
+            m_turnFocus.reset();
+        return false;
+    }
+
+    if (ctx.centerOnIso)
+    {
+        easeOffsetTo(camera, offsetCentredOn(camera, viewSize, *ctx.centerOnIso), dt,
+                     ctx.quickCenter ? kQuickFocusTau : kEaseTau, false);
+        return false;
+    }
+
+    if (ctx.frameActionMidpoint && isValid(ctx.casterTile) && isValid(ctx.focusTile))
+    {
+        const Vec2f caster = battleworld::tileSurfaceIso(
+            ctx.casterTile, ctx.tileSize, static_cast<float>(ctx.casterHeight));
+        const Vec2f target = battleworld::tileSurfaceIso(
+            ctx.focusTile, ctx.tileSize, static_cast<float>(ctx.focusHeight));
+        easeOffsetTo(camera, offsetCentredOn(camera, viewSize, (caster + target) * 0.5f), dt);
         return false;
     }
 
@@ -170,12 +232,68 @@ bool BattleCameraController::update(float dt, Camera &camera, Vec2f viewSize,
     if (!isValid(ctx.cursorTile))
         return false;
 
-    if (m_returningToBeat)
+    if (ctx.centerCursor)
+    {
+        const Vec2f iso = battleworld::tileSurfaceIso(
+            ctx.cursorTile, ctx.tileSize, static_cast<float>(ctx.cursorTileHeight));
+        easeOffsetTo(camera, offsetCentredOn(camera, viewSize, iso), dt, kEaseTau, false);
+        return false;
+    }
+
+    if (ctx.followVertical)
+    {
+        Vec2f target = deadZoneTarget(camera, viewSize, ctx, camera.getOffset());
+        const Vec2f screen = camera.tileToScreen(ctx.followTile);
+        const float z = screenScale(camera);
+        target.y = camera.getOffset().y +
+                   (screen.y - ctx.followHeight * ctx.tileSize.y * 0.5f * z - viewSize.y * 0.5f) / z;
+        m_returningToBeat = false;
+        easeOffsetTo(camera, target, dt);
+    }
+    else if (m_returningToBeat)
         returnToBeat(camera, viewSize, ctx, dt);
     else
         easeOffsetTo(camera, deadZoneTarget(camera, viewSize, ctx, camera.getOffset()), dt);
     return false;
 }
+
+bool BattleCameraController::isCenteredOn(const Camera &camera, Vec2f viewSize, Vec2f iso) const
+{
+    const Vec2f difference =
+        (offsetCentredOn(camera, viewSize, iso) - camera.getOffset()) * screenScale(camera);
+    return std::abs(difference.x) <= kGlobalFocusTolerancePixels &&
+           std::abs(difference.y) <= kGlobalFocusTolerancePixels;
+}
+
+void BattleCameraController::startTurnFocus(Vec2i tile, int height, bool cancelOnCursorChange)
+{
+    resetBeatState();
+    m_turnFocus = tile;
+    m_turnFocusHeight = height;
+    m_cancelTurnFocusOnCursorChange = cancelOnCursorChange;
+}
+
+#ifdef _DEBUG
+void BattleCameraController::renderDebug(Renderer &renderer, const battleworld::AnchorContext &ctx,
+                                         std::optional<Vec2i> actor, std::optional<Vec2i> target) const
+{
+    const Vec2f view = ctx.camera.getViewportSize();
+    renderer.setBlendMode(Renderer::BlendMode::Blend);
+    renderer.setDrawColor(Color{255, 255, 255, 255});
+    renderer.fillCircle(Vec2f{view.x * 0.5f, view.y * 0.5f}, 4.0f);
+    if (!actor || !target || *actor == *target)
+        return;
+    const Vec2f a = battleworld::tileFeetAnchor(ctx, *actor);
+    const Vec2f b = battleworld::tileFeetAnchor(ctx, *target);
+    renderer.setDrawColor(Color{255, 220, 40, 255});
+    renderer.drawLine(a, b);
+    renderer.fillCircle((a + b) * 0.5f, 4.0f);
+    renderer.setDrawColor(Color{80, 220, 255, 255});
+    renderer.fillCircle(a, 3.0f);
+    renderer.setDrawColor(Color{255, 90, 90, 255});
+    renderer.fillCircle(b, 3.0f);
+}
+#endif
 
 void BattleCameraController::frameCursor(Camera &camera, Vec2f viewSize, const Context &ctx)
 {
@@ -185,8 +303,8 @@ void BattleCameraController::frameCursor(Camera &camera, Vec2f viewSize, const C
 
     // Centre on the cursor's floor surface (lifted by its height), like the
     // dead zone measures it; the clamp holds it inside the map.
-    Vec2f iso = isoOf(ctx.cursorTile, ctx.tileSize);
-    iso.y -= static_cast<float>(ctx.cursorTileHeight) * ctx.tileSize.y * 0.5f;
+    const Vec2f iso = battleworld::tileSurfaceIso(
+        ctx.cursorTile, ctx.tileSize, static_cast<float>(ctx.cursorTileHeight));
     setClampedOffset(camera, offsetCentredOn(camera, viewSize, iso));
 }
 
@@ -216,7 +334,8 @@ bool BattleCameraController::updateTrack(Camera &camera, Vec2f viewSize, const C
 // leaving the view parked on the beat's subject.
 void BattleCameraController::trackScriptedBeat(const Camera &camera, const Context &ctx)
 {
-    const bool inBeat = ctx.dialogueActive || ctx.phase != Phase::Free;
+    const bool inBeat = ctx.dialogueActive || ctx.frameActionMidpoint || ctx.centerOnIso ||
+                        ctx.phase != Phase::Free;
 
     if (m_inScriptedBeat && !inBeat)
         m_returningToBeat = true;
@@ -246,4 +365,6 @@ void BattleCameraController::resetBeatState()
     m_lastSnappedTile.reset();
     m_inScriptedBeat = false;
     m_returningToBeat = false;
+    m_turnFocus.reset();
+    m_lastMovementIso.reset();
 }

@@ -10,6 +10,8 @@
 #include "scenes/BattleState.h"
 
 #include <cstdio>
+#include <algorithm>
+#include <cmath>
 #include <string>
 
 namespace
@@ -86,9 +88,18 @@ void AttackResolutionController::beginResolution(Unit *active, const SkillData *
     m_pendingHitResults.clear();
     m_pendingHitIndex = 0;
     m_pendingAnyDied = false;
+    m_advancePending = false;
+    m_globalTargets = skill && skill->targetsAll();
+
+    std::vector<Unit *> targets = m_pendingAttack.targets();
+    if (m_globalTargets)
+    {
+        const auto first = std::find(targets.begin(), targets.end(), m_pendingAttack.focusedTarget());
+        std::rotate(targets.begin(), first, targets.end());
+    }
 
     // Face whatever we're aiming at (first living target).
-    for (Unit *u : m_pendingAttack.targets())
+    for (Unit *u : targets)
     {
         if (u && !u->isDead())
         {
@@ -99,7 +110,7 @@ void AttackResolutionController::beginResolution(Unit *active, const SkillData *
         }
     }
 
-    for (Unit *u : m_pendingAttack.targets())
+    for (Unit *u : targets)
     {
         if (!u || u->isDead())
             continue;
@@ -110,6 +121,11 @@ void AttackResolutionController::beginResolution(Unit *active, const SkillData *
             .result = supportive ? CombatResult{} : CombatSystem::resolve(hitCtx),
             .hitCtx = hitCtx});
     }
+
+    m_pacingScale = m_globalTargets
+                        ? std::clamp(1.0f / std::sqrt(static_cast<float>(std::max<std::size_t>(1, m_pendingHitResults.size()))),
+                                     0.55f, 1.0f)
+                        : 1.0f;
 
     if (skill && skill->castOncePerArea)
     {
@@ -130,7 +146,7 @@ void AttackResolutionController::beginResolution(Unit *active, const SkillData *
     }
     else
     {
-        ctx.turnTimer = kHitPacing;
+        ctx.turnTimer = kHitPacing * m_pacingScale;
     }
 
     ctx.pendingResolution = BattleState::PendingResolution::ResolvingHits;
@@ -140,6 +156,17 @@ void AttackResolutionController::processNextResult()
 {
     BattleState::AttackResolutionContext ctx = m_owner.makeAttackResolutionContext();
 
+    if (m_advancePending)
+    {
+        m_advancePending = false;
+        ++m_pendingHitIndex;
+        if (m_pacingScale < 1.0f && m_pendingHitIndex < m_pendingHitResults.size())
+        {
+            ctx.turnTimer = 0.3f;
+            return;
+        }
+    }
+
     if (m_pendingHitIndex >= m_pendingHitResults.size())
     {
         finishResolution();
@@ -147,6 +174,13 @@ void AttackResolutionController::processNextResult()
     }
 
     PendingHitResult &entry = m_pendingHitResults[m_pendingHitIndex];
+
+    if (m_globalTargets && !entry.visualPlayed && !entry.effectPlayed &&
+        !m_owner.isGlobalTargetCameraReady())
+    {
+        ctx.turnTimer = 1.0f / 60.0f;
+        return;
+    }
 
     const SkillData *skill = nullptr;
     if (!m_pendingSkillId.empty())
@@ -166,9 +200,9 @@ void AttackResolutionController::processNextResult()
     if (connects && skill && !skill->visualOnHit.empty() && !entry.visualPlayed)
     {
         entry.visualPlayed = true;
-        ctx.combatAnimations.enqueue(skill->visualOnHit.id, entry.target->getPosition(),
-                                     skill->visualOnHit.duration);
-        ctx.turnTimer = skill->visualOnHit.duration;
+        const float duration = skill->visualOnHit.duration * m_pacingScale;
+        ctx.combatAnimations.enqueue(skill->visualOnHit.id, entry.target->getPosition(), duration);
+        ctx.turnTimer = duration;
         return;
     }
 
@@ -184,8 +218,8 @@ void AttackResolutionController::processNextResult()
     {
         entry.effectPlayed = true;
         ctx.combatAnimations.enqueue(skill->id + "_effect", entry.target->getPosition(),
-                                     kSkillEffectDuration);
-        ctx.turnTimer = kSkillEffectDuration;
+                                     kSkillEffectDuration * m_pacingScale);
+        ctx.turnTimer = kSkillEffectDuration * m_pacingScale;
         return;
     }
 
@@ -308,8 +342,11 @@ void AttackResolutionController::applyStatusRiders(const PendingHitResult &entry
 
 void AttackResolutionController::advanceToNextTarget()
 {
-    ++m_pendingHitIndex;
-    m_owner.makeAttackResolutionContext().turnTimer = kHitPacing; // stays in WaitingForAnimation
+    if (m_globalTargets)
+        m_advancePending = true;
+    else
+        ++m_pendingHitIndex;
+    m_owner.makeAttackResolutionContext().turnTimer = kHitPacing * m_pacingScale;
 }
 void AttackResolutionController::finishResolution()
 {

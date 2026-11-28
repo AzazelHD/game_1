@@ -25,6 +25,10 @@ public:
         // Longer text revealed with Details (Tab) while this row is
         // highlighted. Empty = no detail available.
         std::string detail;
+        // Short secondary text pinned to the right edge of the row (an MP
+        // cost, a price). Kept out of the label so it never gets ellipsised.
+        std::string cost;
+        bool completed = false;
     };
 
     enum class TextAlign
@@ -32,6 +36,16 @@ public:
         Left,
         Center,
         Right,
+    };
+
+    // How a docked panel is laid out. Rail is the legacy single-column list
+    // centred in the dock; Corner is a compact popup anchored to the dock's
+    // bottom-right corner (the battle action/skill menu), with a label column
+    // and a separate right-aligned cost column.
+    enum class DockStyle
+    {
+        Rail,
+        Corner,
     };
 
     explicit ButtonMenuWindow(WindowId id);
@@ -66,17 +80,35 @@ public:
         m_panelPos = topLeft;
         m_useCustomPanelPos = true;
         m_anchorBottomRight = false;
+        m_docked = false;
+        m_dockStyle = DockStyle::Rail;
     }
     void setAnchorBottomRight(Vec2f margin = Vec2f{16.0f, 16.0f})
     {
         m_anchorBottomRight = true;
         m_useCustomPanelPos = false;
+        m_docked = false;
+        m_dockStyle = DockStyle::Rail;
         m_bottomRightMargin = margin;
+    }
+    // Region (design-canvas coordinates) the panel fills the width of and is
+    // vertically centred in, e.g. a side rail. Rows are ellipsised to fit.
+    // Corner treats the rect as bounds and anchors the panel to the rect's
+    // bottom-right corner with a small margin.
+    void setDockRect(Rectf dock, DockStyle style = DockStyle::Rail)
+    {
+        m_dock = dock;
+        m_docked = true;
+        m_dockStyle = style;
+        m_useCustomPanelPos = false;
+        m_anchorBottomRight = false;
     }
     void clearPanelPosition()
     {
         m_useCustomPanelPos = false;
         m_anchorBottomRight = false;
+        m_docked = false;
+        m_dockStyle = DockStyle::Rail;
     }
 
     // Keep the panel horizontally centered on screen while using m_panelPos.y
@@ -106,7 +138,6 @@ public:
     // advertising at all.
     bool hasDetails() const;
     [[nodiscard]] int selectedIndex() const { return m_focus.getSelectedIndex(); }
-    [[nodiscard]] std::string detailAt(int index) const;
 
     // Emits an ActionChanged/ActionId::Details event whenever the highlighted
     // row moves. Used to keep a visible description following the cursor
@@ -126,6 +157,8 @@ private:
     };
 
     MenuGeometry computeGeometry(float ui, int count, float itemH) const;
+    int cornerVisibleRows(float ui, float boundsH) const;
+    void renderCorner(Renderer *renderer, float ui, float itemH) const;
     void keepSelectionVisible();
     bool canClampStep(int selected, int direction) const;
 
@@ -137,6 +170,9 @@ private:
     bool m_useCustomPanelPos = false;
     bool m_anchorBottomRight = false;
     Vec2f m_bottomRightMargin{16.0f, 16.0f};
+    Rectf m_dock{0.0f, 0.0f, 0.0f, 0.0f};
+    bool m_docked = false;
+    DockStyle m_dockStyle = DockStyle::Rail;
     bool m_centerX = false;
     const Font *m_font = nullptr;
     TextAlign m_textAlign = TextAlign::Center;

@@ -209,7 +209,7 @@ void BattleState::onEnter()
     // crisp at any window size. The rails are drawn natively on top of the
     // leftover. See docs/design/FRAMED_LAYOUT.md.
     const Vec2i outputSize = m_renderer->getOutputSize();
-    m_layout = computeBattleLayout(outputSize.x, outputSize.y);
+    m_layout = computeBattleLayout(outputSize.x, outputSize.y, BattleLayoutMode::Framed);
     m_scale = m_layout.artScale;
     m_renderer->setWorldBufferSize(m_layout.playRect.w, m_layout.playRect.h);
     const Vec2f playSize{static_cast<float>(m_layout.playRect.w),
@@ -254,7 +254,7 @@ void BattleState::onEnter()
     // Sprite overhang above tiles: unit sprites stand ~36px tall at up to
     // ~2.6x effective scale (~94px on screen), plus damage floaters. The
     // margin is screen pixels, so it holds at any zoom.
-    m_camera.setMapBoundsMargin(Tuning::Camera::kMapEdgeMarginPx);
+    m_camera.setMapBoundsMargin(Vec2f{Tuning::Camera::kMapEdgeMarginX, Tuning::Camera::kMapEdgeMarginY});
 
     // Cast-beat glides read smoother with a touch more follow time than the
     // stock cursor chase; per-target snaps bypass easing entirely.
@@ -490,9 +490,7 @@ void BattleState::updateCamera(float dt)
     // of its turn (processCurrentTurn, turn-start hold) AND again when it
     // commits the strike (resolveEnemyAttack). The latter is the real cast
     // beat: the enemy is actually acting now. The former is just a turn-start
-    // cue — gating the cast/track drive on m_enemyActCommitted keeps the camera
-    // from snap-centring on the enemy the instant its turn begins; the dead
-    // zone drives from the cursor during the hold instead.
+    // cue; the turn-focus pan handles it before the cast/track drive takes over.
     const bool resolving = m_pendingResolution == PendingResolution::ResolvingHits ||
                            (m_pendingResolution == PendingResolution::EnemyAction &&
                             m_enemyActCommitted);
@@ -545,19 +543,72 @@ BattleCameraController::Context BattleState::makeCameraContext()
     if (Unit *speaker = m_dialogueController.currentSpeaker())
         ctx.speakerTile = speaker->getPosition();
     ctx.cursorTile = m_cursor.getPosition();
+    if (m_pendingResolution == PendingResolution::EnemyAction && m_pendingActor && !m_enemyActCommitted)
+        ctx.cursorTile = m_pendingActor->getPosition();
+    const auto pendingSkill = m_skillDB.find(m_attackResolution.pendingSkillId());
+    const bool global = pendingSkill != m_skillDB.end() && pendingSkill->second.targetsAll();
+    if (m_humanTurnPhase == HumanTurnPhase::AttackConfirm &&
+        m_pendingResolution == PendingResolution::None && !global)
+        ctx.cursorTile = m_attackResolution.pendingAttack().center();
     ctx.cursorTileHeight = 0;
     if (m_battleMap.isValid(ctx.cursorTile.x, ctx.cursorTile.y))
         ctx.cursorTileHeight = m_battleMap.at(ctx.cursorTile.x, ctx.cursorTile.y).height;
     ctx.tileSize = Vec2f{static_cast<float>(m_mapData.tileWidth),
                          static_cast<float>(m_mapData.tileHeight)};
 
-    if (ctx.phase == BattleCameraController::Phase::ResolutionCast ||
-        ctx.phase == BattleCameraController::Phase::ResolutionTrack)
+    ctx.followVertical = m_flowPhase == BattleFlowPhase::Combat &&
+                         m_playerControlMode == PlayerControlMode::Human &&
+                         isHumanTurn();
+    ctx.followTile = Vec2f{static_cast<float>(ctx.cursorTile.x), static_cast<float>(ctx.cursorTile.y)};
+    ctx.followHeight = static_cast<float>(ctx.cursorTileHeight);
+    ctx.followMovement = m_flowPhase == BattleFlowPhase::Combat &&
+                         m_movementAnimation.isAnimating();
+    if (ctx.followMovement)
+    {
+        ctx.followTile = m_movementAnimation.getVisualTilePos();
+        ctx.followHeight = m_movementAnimation.getVisualHeight();
+    }
+
+    const Unit *cameraActor = m_session.getCurrentUnit();
+    ctx.centerCursor = cameraActor && m_playerControlMode == PlayerControlMode::Human &&
+                       (m_humanTurnPhase == HumanTurnPhase::AttackConfirm ||
+                        (m_humanTurnPhase == HumanTurnPhase::AttackTarget &&
+                         ctx.cursorTile != cameraActor->getPosition() &&
+                         unitAt(m_session.getUnitPtrs(), ctx.cursorTile) != nullptr));
+    const bool confirming = m_playerControlMode == PlayerControlMode::Human &&
+                            m_humanTurnPhase == HumanTurnPhase::AttackConfirm &&
+                            m_pendingResolution == PendingResolution::None;
+    if (confirming || (global && m_pendingResolution == PendingResolution::PlayerConfirmedAttack))
+        ctx.centerOnIso = m_attackResolution.pendingAttack().focusedTargetCenter(
+            m_battleMap, m_mapData.tileWidth, m_mapData.tileHeight);
+    else if (global && m_pendingResolution == PendingResolution::ResolvingHits)
+    {
+        ctx.quickCenter = true;
+        if (Unit *target = m_attackResolution.currentHitTarget())
+            ctx.centerOnIso = battleworld::tileSurfaceIso(
+                m_battleMap, target->getPosition(), m_mapData.tileWidth, m_mapData.tileHeight);
+    }
+    ctx.frameActionMidpoint = !global &&
+                             (m_pendingResolution == PendingResolution::PlayerConfirmedAttack ||
+                              m_pendingResolution == PendingResolution::ResolvingHits);
+    if (ctx.frameActionMidpoint || ctx.phase != BattleCameraController::Phase::Free)
     {
         if (Unit *caster = m_pendingActor ? m_pendingActor : m_session.getCurrentUnit())
             ctx.casterTile = caster->getPosition();
+    }
+    if (ctx.frameActionMidpoint)
+    {
+        ctx.focusTile = m_attackResolution.pendingAttack().center();
+        if (m_battleMap.isValid(ctx.casterTile.x, ctx.casterTile.y))
+            ctx.casterHeight = m_battleMap.at(ctx.casterTile.x, ctx.casterTile.y).height;
+        if (m_battleMap.isValid(ctx.focusTile.x, ctx.focusTile.y))
+            ctx.focusHeight = m_battleMap.at(ctx.focusTile.x, ctx.focusTile.y).height;
+    }
 
-        if (ctx.phase == BattleCameraController::Phase::ResolutionTrack)
+    if (ctx.phase == BattleCameraController::Phase::ResolutionCast ||
+        ctx.phase == BattleCameraController::Phase::ResolutionTrack)
+    {
+        if (ctx.phase == BattleCameraController::Phase::ResolutionTrack && !ctx.frameActionMidpoint)
         {
             Vec2i focus = ctx.casterTile;
             if (m_pendingResolution == PendingResolution::ResolvingHits)
@@ -572,14 +623,9 @@ BattleCameraController::Context BattleState::makeCameraContext()
             }
             ctx.focusTile = focus;
 
-            const SkillData *skill = nullptr;
-            if (!m_attackResolution.pendingSkillId().empty())
-            {
-                auto it = m_skillDB.find(m_attackResolution.pendingSkillId());
-                if (it != m_skillDB.end())
-                    skill = &it->second;
-            }
-            ctx.stayOnCaster = skill && skill->castOncePerArea;
+            ctx.stayOnCaster = !m_attackResolution.pendingSkillId().empty() &&
+                               pendingSkill != m_skillDB.end() &&
+                               pendingSkill->second.castOncePerArea;
         }
     }
 
@@ -701,6 +747,12 @@ void BattleState::preparePendingAttack(Unit *active, Vec2i targetPos, Unit *dire
     m_attackResolution.prepare(active, targetPos, directTarget, skill);
 }
 
+bool BattleState::isGlobalTargetCameraReady()
+{
+    const auto focus = makeCameraContext().centerOnIso;
+    return focus && m_battleCamera.isCenteredOn(m_camera, m_camera.getViewportSize(), *focus);
+}
+
 void BattleState::flashInvalidTarget()
 {
     m_invalidFlashTimer = INVALID_FLASH_DURATION;
@@ -752,7 +804,7 @@ bool BattleState::maybeShowTutorialTip(TutorialTip tip)
         // Deliberately does NOT say "press Enter on your unit" — discovering that
         // is the point of the first real turn. The enemy opens the duel, so by
         // the time control arrives the player already knows which unit is theirs.
-        text = "Follow the tips — they appear as you act. Move the cursor with the arrow keys, and dismiss each tip with Enter or Space.";
+        text = "Follow the tips — they appear as you act. The unit acting now is on the left; the Turn Queue on the right shows who moves next. Move the cursor with the arrow keys, and dismiss each tip with Enter or Space.";
         break;
     case TutorialTip::ActionMenu:
         if (m_tipActionMenuShown)
@@ -804,14 +856,6 @@ bool BattleState::maybeShowTutorialTip(TutorialTip tip)
     dialog->setBlockRenderBelow(true);
     dialog->start({DialogWindow::Line{.speaker = "Tutorial", .text = text}});
     return true;
-}
-
-void BattleState::startStoryDialogue(std::vector<DialogueBeat> beats, std::function<void()> onComplete)
-{
-    m_uiManager.popById(WindowId::BattleDialog);
-    auto *dialog = m_uiManager.push<DialogWindow>(WindowId::BattleDialog);
-    dialog->setFont(FontManager::instance().get(FontRole::Body));
-    m_dialogueController.begin(dialog, std::move(beats), std::move(onComplete));
 }
 
 void BattleState::showDialogueFromEvent(const std::string &text)
@@ -879,6 +923,14 @@ void BattleState::onExit()
 void BattleState::handleInput()
 {
     const Input &input = Input::instance();
+
+#ifdef _DEBUG
+    if (input.isKeyPressed(KeyCode::Pause, false))
+    {
+        m_showCameraDebug = !m_showCameraDebug;
+        Input::instance().consumeKey(KeyCode::Pause);
+    }
+#endif
 
     if (m_showDefeatOverlay || m_showVictoryOverlay)
     {
@@ -955,10 +1007,19 @@ void BattleState::handleInput()
             // originally chose, so re-targeting starts from that tile instead
             // of wherever the last focused AoE target happened to be.
             const Vec2i center = m_attackResolution.pendingAttack().center();
+            const auto skill = m_skillDB.find(m_attackResolution.pendingSkillId());
+            const bool global = skill != m_skillDB.end() && skill->second.targetsAll();
             m_attackResolution.cancel();
             m_cursor.setPosition(center);
             m_damagePreview.hide();
-            m_humanTurnPhase = HumanTurnPhase::AttackTarget;
+            if (global)
+            {
+                m_selectedSkillId.clear();
+                m_humanTurnPhase = HumanTurnPhase::ActionMenu;
+                m_battleMenu.showSkillMenu();
+            }
+            else
+                m_humanTurnPhase = HumanTurnPhase::AttackTarget;
             Input::instance().consumeKey(KeyCode::Back);
             return;
         }
@@ -1126,10 +1187,10 @@ void BattleState::handleInput()
         }
     }
 
-    // m_units is populated exclusively by startCombatPhase(), in the same
-    // call that flips m_flowPhase to Combat — the phase check alone is a
-    // sufficient and correct guard; probing m_units.empty() alongside it
-    // was redundant.
+    // Resolved before the UI pass: a window event can flip the flow phase
+    // (Start Battle) or end the battle (Quit) mid-frame, and the Accept press
+    // that caused it must not leak into the tactical input below.
+    const bool deploying = m_flowPhase == BattleFlowPhase::Deployment;
     Unit *active = nullptr;
     if (m_flowPhase == BattleFlowPhase::Combat)
         active = m_session.getCurrentUnit();
@@ -1137,7 +1198,7 @@ void BattleState::handleInput()
     m_uiManager.handleInput(input);
     processUIEvents(active);
 
-    if (m_flowPhase == BattleFlowPhase::Deployment)
+    if (deploying || m_battleEndPending)
         return;
 
     if (m_uiManager.hasBlockingWindow())
@@ -1157,8 +1218,12 @@ void BattleState::update(float dt)
     // when the native output size changes, rebuild the framed layout so the
     // rails and the crisp integer world scaling stay correct.
     const Vec2i outputSize = m_renderer->getOutputSize();
-    if (outputSize.x != m_layout.output.x || outputSize.y != m_layout.output.y)
-        applyBattleLayout(computeBattleLayout(outputSize.x, outputSize.y));
+    const BattleLayoutMode desiredLayoutMode = m_flowPhase == BattleFlowPhase::Deployment
+                                                   ? BattleLayoutMode::Framed
+                                                   : BattleLayoutMode::Fullscreen;
+    if (outputSize.x != m_layout.output.x || outputSize.y != m_layout.output.y ||
+        desiredLayoutMode != m_layout.mode)
+        applyBattleLayout(computeBattleLayout(outputSize.x, outputSize.y, desiredLayoutMode));
 
     // Snapshot old state for precise camera rendering interpolation frames
     m_previousCamera = m_camera;
@@ -1267,7 +1332,10 @@ void BattleState::update(float dt)
     }
 
     if (m_uiManager.hasBlockingWindow())
+    {
+        updateCamera(dt);
         return;
+    }
 
     // ── CURSOR UPDATE ────────────────────────────────────────────────────────
     // This internally reads the arrow keys/WASD, handles the Fire Emblem-style
@@ -1638,6 +1706,11 @@ void BattleState::processCurrentTurn()
         return;
     }
 
+    const Vec2i turnPos = active->getPosition();
+    const int turnHeight = m_battleMap.isValid(turnPos.x, turnPos.y)
+                               ? m_battleMap.at(turnPos.x, turnPos.y).height : 0;
+    m_battleCamera.startTurnFocus(turnPos, turnHeight, active->getTeam() == 0);
+
     if (active->getTeam() != 0) // Enemies
     {
         const EnemyDecision decision = EnemyTurnController::chooseAction(m_session, active);
@@ -1695,6 +1768,23 @@ bool BattleState::isHumanTurn() const
     // for, so it reads as the player's own state and the cursor stays visible.
     const Unit *current = m_session.getCurrentUnit();
     return !current || current->getTeam() == 0;
+}
+
+bool BattleState::isActionPlaying() const
+{
+    if (m_movementAnimation.isAnimating())
+        return true;
+
+    if (m_pendingResolution == PendingResolution::PlayerConfirmedAttack ||
+        m_pendingResolution == PendingResolution::ResolvingHits)
+        return true;
+
+    if (m_pendingResolution == PendingResolution::EnemyAction && m_enemyActCommitted)
+        return true;
+
+    // Keep the battlefield clean until the last hit number fades, so the HUD
+    // does not pop back in on top of the tail of the previous action.
+    return !m_floatingText.getEntries().empty();
 }
 
 void BattleState::advanceToNextUnit()
@@ -1789,8 +1879,15 @@ void BattleState::applyBattleLayout(const BattleLayout &layout)
     if (!m_renderer)
         return;
 
+    const bool modeChanged = layout.mode != m_layout.mode;
     m_layout = layout;
     m_scale = layout.artScale;
+
+    // Preserve the camera's world position across layout switches so the map
+    // stays where it is on screen when side rails appear/disappear
+    // (Framed deployment <-> Fullscreen combat). clampToBounds(Frame) would
+    // otherwise recenter a fitting map in the new viewport.
+    const Vec2f previousOffset = m_camera.getOffset();
 
     // World buffer + camera viewport both follow the play field; artScale is
     // the integer world zoom (device px per source texel).
@@ -1802,6 +1899,16 @@ void BattleState::applyBattleLayout(const BattleLayout &layout)
     m_camera.setRenderScale(static_cast<float>(m_scale));
     applyWorldZoom();
     m_camera.clampToBounds(Camera::SmallMapFit::Frame);
+
+    // Restore the previous world offset; the viewport only grows when rails
+    // are removed, so this offset remains valid and the map does not jump.
+    m_camera.setOffset(previousOffset);
+
+    // Leaving deployment: cut straight to the cursor (the first acting unit)
+    // so the first combat frame is already framed and the camera does not
+    // visibly jump on the next update.
+    if (modeChanged)
+        m_battleCamera.frameCursor(m_camera, playSize, makeCameraContext());
 
     // Fold the change into the render-interpolation snapshot so the resize
     // doesn't lerp across the old framing for one frame.
@@ -1852,26 +1959,34 @@ void BattleState::renderSceneAndOverlays(const Camera &renderCam)
     BattleOverlayMode overlayMode = BattleOverlayMode::None;
     const std::unordered_set<Vec2i, Vec2iHash> *overlayTiles = nullptr;
     std::unordered_set<Vec2i, Vec2iHash> visibleSpawnTiles;
-    if (m_flowPhase == BattleFlowPhase::Deployment)
+
+    // During a walk / attack / skill the battlefield stays completely clean:
+    // no cursor, no range or confirm-tile highlights, no debug overlay. The
+    // moving unit, combat VFX and floating numbers are drawn by the world pass.
+    const bool actionPlaying = isActionPlaying();
+    if (!actionPlaying)
     {
-        visibleSpawnTiles = m_deploymentPhase.deployment().visibleSpawnTiles();
-        overlayMode = BattleOverlayMode::MoveRange;
-        overlayTiles = &visibleSpawnTiles;
-    }
-    else if (m_humanTurnPhase == HumanTurnPhase::MoveTarget)
-    {
-        overlayMode = BattleOverlayMode::MoveRange;
-        overlayTiles = &m_reachableTiles;
-    }
-    else if (m_humanTurnPhase == HumanTurnPhase::AttackTarget)
-    {
-        overlayMode = BattleOverlayMode::AttackRange;
-        overlayTiles = &m_attackCenterTiles;
-    }
-    else if (m_humanTurnPhase == HumanTurnPhase::AttackConfirm)
-    {
-        overlayMode = BattleOverlayMode::ConfirmTargets;
-        overlayTiles = &m_attackResolution.pendingAttack().tiles();
+        if (m_flowPhase == BattleFlowPhase::Deployment)
+        {
+            visibleSpawnTiles = m_deploymentPhase.deployment().visibleSpawnTiles();
+            overlayMode = BattleOverlayMode::MoveRange;
+            overlayTiles = &visibleSpawnTiles;
+        }
+        else if (m_humanTurnPhase == HumanTurnPhase::MoveTarget)
+        {
+            overlayMode = BattleOverlayMode::MoveRange;
+            overlayTiles = &m_reachableTiles;
+        }
+        else if (m_humanTurnPhase == HumanTurnPhase::AttackTarget)
+        {
+            overlayMode = BattleOverlayMode::AttackRange;
+            overlayTiles = &m_attackCenterTiles;
+        }
+        else if (m_humanTurnPhase == HumanTurnPhase::AttackConfirm)
+        {
+            overlayMode = BattleOverlayMode::ConfirmTargets;
+            overlayTiles = &m_attackResolution.pendingAttack().tiles();
+        }
     }
 
     BattleRendererContext renderCtx{
@@ -1889,12 +2004,12 @@ void BattleState::renderSceneAndOverlays(const Camera &renderCam)
         .units = (m_flowPhase == BattleFlowPhase::Deployment) ? m_deploymentPhase.previewUnits() : m_session.getUnitPtrs(),
         .debugRenderer = m_debugRenderer,
         .movementAnimation = &m_movementAnimation,
-        .showSpawnOverlays = (m_flowPhase == BattleFlowPhase::Deployment),
+        .showSpawnOverlays = (m_flowPhase == BattleFlowPhase::Deployment) && !actionPlaying,
         .overlayMode = overlayMode,
         .overlayTiles = overlayTiles,
         .facingChoiceUnit = nullptr,
         .facingChoiceSelection = IsoDirection::SouthWest,
-        .hideCursor = !isHumanTurn() ||
+        .hideCursor = actionPlaying || !isHumanTurn() ||
                       (m_humanTurnPhase == HumanTurnPhase::ChooseFacing) ||
                       (m_flowPhase == BattleFlowPhase::Deployment && m_deploymentPhase.isChoosingFacing()),
     };
@@ -1953,15 +2068,21 @@ void BattleState::renderDeploymentGrabbedGhost(const Camera &renderCam)
 
 void BattleState::syncUnitPanelWindow()
 {
-    if (!m_unitPanelWindow || m_flowPhase == BattleFlowPhase::Deployment)
+    if (!m_unitPanelWindow)
         return;
 
-    // No unit panel behind a modal dialog/tip (tutorial welcome, controls
-    // block, scripted dialogue) — it reads as a stray overlay floating over
-    // the message. It reappears once the dialog is dismissed.
+    m_unitPanelWindow->setCombatHudVisible(false);
+
     if (m_uiManager.hasWindow(WindowId::BattleDialog))
     {
         m_unitPanelWindow->clearPanels();
+        return;
+    }
+
+    if (m_flowPhase == BattleFlowPhase::Deployment)
+    {
+        // The deployment carousel/art is fed by DeploymentPhaseController; the
+        // rail renderer owns it, so the floating combat HUD stays off.
         return;
     }
 
@@ -1974,77 +2095,85 @@ void BattleState::syncUnitPanelWindow()
         return;
     }
 
-    Unit *active = nullptr;
-    if (m_flowPhase == BattleFlowPhase::Combat)
-        active = m_session.getCurrentUnit();
-
-    // Enemy action: duel panels only once the strike has actually landed
-    // (damage applied, pause playing). While the enemy is still walking into
-    // position — or when no strike happened at all — show only the mover, so
-    // no stray ally portrait appears mid-walk.
-    if (m_pendingResolution == PendingResolution::EnemyAction && m_pendingActor)
-    {
-        if (m_enemyActionResolved && m_pendingTarget && !m_pendingTarget->isDead())
-            m_unitPanelWindow->setDuel(m_pendingActor, m_pendingTarget, m_pendingTarget->getTeam() != 0);
-        else
-            m_unitPanelWindow->setSingle(m_pendingActor, m_pendingActor->getTeam());
-        return;
-    }
-
-    if (m_pendingResolution != PendingResolution::None && m_pendingActor)
-    {
-        if (m_pendingTarget && !m_pendingTarget->isDead())
-            m_unitPanelWindow->setDuel(m_pendingActor, m_pendingTarget, m_pendingTarget->getTeam() != 0);
-        else
-            m_unitPanelWindow->setSingle(m_pendingActor, m_pendingActor->getTeam());
-        return;
-    }
-
+    Unit *active = m_flowPhase == BattleFlowPhase::Combat ? m_session.getCurrentUnit() : nullptr;
+    Unit *actor = m_pendingActor ? m_pendingActor : active;
     if (m_playerControlMode == PlayerControlMode::Human &&
-        m_humanTurnPhase == HumanTurnPhase::ActionMenu)
+        m_humanTurnPhase == HumanTurnPhase::FreeCursor &&
+        m_pendingResolution == PendingResolution::None)
+        actor = m_hoveredUnit;
+    Unit *target = nullptr;
+    std::vector<const Unit *> targets;
+    const bool selectingTarget = m_pendingResolution == PendingResolution::None &&
+                                 m_playerControlMode == PlayerControlMode::Human &&
+                                 m_humanTurnPhase == HumanTurnPhase::AttackTarget;
+
+    if (m_pendingResolution == PendingResolution::EnemyAction)
     {
-        if (active && !active->isDead())
-            m_unitPanelWindow->setSingle(active, active->getTeam());
-        else
-            m_unitPanelWindow->clearPanels();
+        // Show the duel only after the strike lands; while the enemy is moving,
+        // its actor card remains without a target.
+        if (m_enemyActionResolved)
+            target = m_pendingTarget;
+    }
+    else if (m_pendingResolution != PendingResolution::None)
+    {
+        target = m_pendingTarget;
+    }
+    else if (m_playerControlMode == PlayerControlMode::Human &&
+             m_humanTurnPhase == HumanTurnPhase::AttackConfirm)
+    {
+        const auto &pending = m_attackResolution.pendingAttack().targets();
+        if (!pending.empty())
+        {
+            targets.assign(pending.begin(), pending.end());
+            target = m_attackResolution.pendingAttack().focusedTarget();
+        }
+    }
+    else if (selectingTarget)
+    {
+        target = m_hoveredUnit;
+    }
+
+    if (!actor || actor->isDead())
+    {
+        m_unitPanelWindow->clearPanels();
         return;
     }
 
-    if (m_playerControlMode == PlayerControlMode::Human &&
+    std::string actorAction = m_pendingActionLabel;
+    if (actorAction.empty() &&
         (m_humanTurnPhase == HumanTurnPhase::AttackTarget ||
          m_humanTurnPhase == HumanTurnPhase::AttackConfirm))
     {
-        Unit *target = nullptr;
-        if (m_humanTurnPhase == HumanTurnPhase::AttackConfirm && !m_attackResolution.pendingAttack().targets().empty())
-            target = m_attackResolution.pendingAttack().focusedTarget();
-        else
-            target = m_hoveredUnit;
-
-        if (active && !active->isDead())
-        {
-            if (target && !target->isDead())
-                m_unitPanelWindow->setDuel(active, target, target->getTeam() != 0);
-            else
-                m_unitPanelWindow->setSingle(active, active->getTeam());
-        }
-        else
-            m_unitPanelWindow->clearPanels();
-        return;
+        if (m_selectedSkillId.empty())
+            actorAction = "Attack";
+        else if (const auto skill = m_skillDB.find(m_selectedSkillId); skill != m_skillDB.end())
+            actorAction = skill->second.name;
     }
+    if (actorAction.empty() && actor->hasActed())
+        actorAction = "Action spent";
+    if (actorAction.empty() && actor->getTeam() != 0)
+        actorAction = "Enemy turn";
+    m_unitPanelWindow->setActorAction(std::move(actorAction));
 
-    // Enemy turn: show only the acting enemy. The hovered-unit readout below
-    // is for player turns; during the enemy's move it would show a stray ally
-    // portrait alongside it. Caster+target duels are handled above.
-    if (active && active->getTeam() != 0 && !active->isDead())
+    if (target && target != actor && !target->isDead())
     {
-        m_unitPanelWindow->setSingle(active, active->getTeam());
-        return;
+        m_unitPanelWindow->setDuel(actor, target, selectingTarget);
+        if (!targets.empty())
+            m_unitPanelWindow->setTargetList(std::move(targets), target);
+    }
+    else
+    {
+        m_unitPanelWindow->setSingle(actor);
     }
 
-    if (m_hoveredUnit)
-        m_unitPanelWindow->setSingle(m_hoveredUnit, m_hoveredUnit->getTeam());
-    else
-        m_unitPanelWindow->clearPanels();
+    m_unitPanelWindow->setTargetPrediction(!selectingTarget && m_damagePreview.isVisible(),
+                                           m_damagePreview.predictedDamage(),
+                                           m_damagePreview.hitChance(),
+                                           m_damagePreview.dealsDamage());
+    const bool modalOverlay = m_battleMenu.hasInspectWindowOpen() ||
+                              m_uiManager.hasWindow(WindowId::BattleSystemMenu);
+    m_unitPanelWindow->setCombatHudVisible(m_flowPhase == BattleFlowPhase::Combat &&
+                                           !isActionPlaying() && !modalOverlay);
 }
 
 void BattleState::renderRails()
@@ -2081,6 +2210,13 @@ void BattleState::renderRails()
     m_renderer->fillRect(Rectf{fieldL - kRailAccentW, 0.0f, kRailAccentW, outH});
     m_renderer->fillRect(Rectf{fieldR, 0.0f, kRailAccentW, outH});
 
+    if (m_unitPanelWindow)
+    {
+        const Rectf leftRail{0.0f, 0.0f, railW, outH};
+        const Rectf rightRail{fieldR, 0.0f, outW - fieldR, outH};
+        m_unitPanelWindow->renderRails(m_renderer, leftRail, rightRail, m_session.getPreview());
+    }
+
     m_renderer->endNativeOverlay();
 }
 
@@ -2112,33 +2248,12 @@ void BattleState::renderDeploymentHud()
     if (!font)
         return;
 
-    const std::string deploymentLabel = "Deployment Phase";
-    m_renderer->renderTextInRect(font,
-                                 deploymentLabel,
-                                 Rectf{0.0f, 12.0f, GameConstants::VIEW_W, 24.0f},
-                                 UITheme::SelectedText,
-                                 HorizontalAlign::Center,
-                                 VerticalAlign::Middle,
-                                 false,
-                                 false,
-                                 false);
-
     char countBuf[32];
     std::snprintf(countBuf, sizeof(countBuf), "%d/%d", m_deploymentPhase.deployment().placedCount(), m_deploymentPhase.deployment().maxUnits());
     const std::string countLine = countBuf;
     m_renderer->renderTextInRect(font,
                                  countLine,
-                                 Rectf{0.0f, 34.0f, GameConstants::VIEW_W, 24.0f},
-                                 UITheme::Text,
-                                 HorizontalAlign::Center,
-                                 VerticalAlign::Middle,
-                                 false,
-                                 false,
-                                 false);
-
-    m_renderer->renderTextInRect(font,
-                                 "Q/E: select roster  Enter: grab/place  Esc: cancel/menu",
-                                 Rectf{0.0f, 56.0f, GameConstants::VIEW_W, 24.0f},
+                                 Rectf{0.0f, 12.0f, GameConstants::VIEW_W, 24.0f},
                                  UITheme::Text,
                                  HorizontalAlign::Center,
                                  VerticalAlign::Middle,
@@ -2189,8 +2304,27 @@ void BattleState::renderWorldEffects(const Camera &renderCam)
     m_combatAnimations.render(m_renderer, effectsCtx);
     m_floatingText.render(m_renderer, FontManager::instance().get(FontRole::Body), effectsCtx);
 
-    if (m_debugRenderer)
+    if (m_debugRenderer && !isActionPlaying())
         m_debugRenderer->flush(m_renderer, renderCam);
+
+#ifdef _DEBUG
+    if (m_showCameraDebug)
+    {
+        const Unit *actor = m_pendingActor ? m_pendingActor : m_session.getCurrentUnit();
+        const Unit *target = nullptr;
+        if (m_pendingResolution == PendingResolution::ResolvingHits)
+            target = m_attackResolution.currentHitTarget();
+        else if (m_humanTurnPhase == HumanTurnPhase::AttackConfirm)
+            target = m_attackResolution.pendingAttack().focusedTarget();
+        else if (m_humanTurnPhase == HumanTurnPhase::AttackTarget)
+            target = unitAt(m_session.getUnitPtrs(), m_cursor.getPosition());
+        else if (m_pendingResolution == PendingResolution::EnemyAction)
+            target = m_pendingTarget;
+        m_battleCamera.renderDebug(*m_renderer, effectsCtx,
+                                   actor ? std::optional<Vec2i>{actor->getPosition()} : std::nullopt,
+                                   target ? std::optional<Vec2i>{target->getPosition()} : std::nullopt);
+    }
+#endif
 }
 
 void BattleState::renderNativeEffects()
@@ -2319,6 +2453,18 @@ void BattleState::render(float alpha)
     if (!m_renderer)
         return;
 
+    // Deployment finishes inside update() (which then returns early), so the
+    // layout mode can flip after update()'s resize check but before this frame
+    // is drawn. Re-check here so the very first combat frame already renders
+    // full-window instead of showing one empty-rail frame.
+    const Vec2i outputSize = m_renderer->getOutputSize();
+    const BattleLayoutMode desiredLayoutMode = m_flowPhase == BattleFlowPhase::Deployment
+                                                   ? BattleLayoutMode::Framed
+                                                   : BattleLayoutMode::Fullscreen;
+    if (outputSize.x != m_layout.output.x || outputSize.y != m_layout.output.y ||
+        desiredLayoutMode != m_layout.mode)
+        applyBattleLayout(computeBattleLayout(outputSize.x, outputSize.y, desiredLayoutMode));
+
     const Camera renderCam = buildInterpolatedCamera(alpha);
 
     m_renderer->beginLogicalPass();
@@ -2332,12 +2478,15 @@ void BattleState::render(float alpha)
     // backdrop" look (see docs/design/FRAMED_LAYOUT.md).
     renderBackdrop();
     m_renderer->blitWorldBuffer();
+    syncUnitPanelWindow();
     renderRails();
 
-    syncUnitPanelWindow();
     renderDeploymentHud();
-    renderTopBattleText();
-    renderNativeEffects();
+    if (!isActionPlaying())
+    {
+        renderTopBattleText();
+        renderNativeEffects();
+    }
     renderUIStack();
 
     if (m_showDefeatOverlay)
@@ -2440,6 +2589,16 @@ void BattleState::computeAttackRangeTiles()
         return;
 
     Vec2i pos = active->getPosition();
+
+    const auto selectedSkill = m_skillDB.find(m_selectedSkillId);
+    if (selectedSkill != m_skillDB.end() && selectedSkill->second.targetsAll())
+    {
+        for (const Unit *unit : m_session.getUnitPtrs())
+            if (unit && !unit->isDead() &&
+                (selectedSkill->second.targetAllUnits || unit->getTeam() != active->getTeam()))
+                m_attackCenterTiles.insert(unit->getPosition());
+        return;
+    }
 
     AttackRange::Result rng = AttackRange::compute(m_grid, m_battleMap, pos, m_currentRangeRule);
     m_attackCenterTiles = std::move(rng.tiles);

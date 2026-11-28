@@ -11,11 +11,17 @@ is in `CHANGELOG.md`):
 
 - App boot and scene flow (`BootState` -> `MainMenuState` -> `IntroState` (New Game tutorial duel) -> `WorldMapState` -> `BattleState` -> `ResultState`)
 - Deployment phase with roster selection and forced/critical unit handling
-- Combat phase with turn queue, movement, attack/skill targeting, confirm, and resolution
+- Combat phase with turn queue, movement, attacks, skills, status effects,
+  targeting, confirmation, and resolution
 - Event hooks (`BattleEventSystem`) for dialogue/reward/spawn/end-battle actions
 - Tactical UI stack (action, skill, system, inspect, confirm, unit panel, damage preview)
-- Settings flow (graphics/audio) with persisted settings
+- Campaign economy, quests, town services, roster/skill progression, and
+  campaign save/load including the world-map position
+- Persisted graphics/audio settings and a game-side SDL mixer backend
 - Battle rendering split into world logical pass and native UI/effects pass
+
+These are implemented systems, not a claim that the full playthrough has been
+recently verified. Manual gameplay and visual checks remain in `TODO.md`.
 
 ## Where the rest went
 
@@ -29,17 +35,42 @@ index. Those now have single homes:
 
 ## Roadmap — Remaining Work (living plan)
 
-Everything below is on the table. Order matters: each phase unlocks the next
-(economy before shop, save fidelity before any persisted meta-system, quests
-before the tavern becomes the quest-giver). True hard no-go items live in
+The priorities below distinguish gaps in the playable loop from optional
+design choices and content. True hard no-go items live in
 `../AGENTS.md` §10 (monster/Undead recruits, races beyond Human/Elf/Elin).
+
+### Current core priorities
+
+1. **Reliability and save fidelity** — complete the current manual regression
+   checklist, add focused automated coverage for battle flow and persistence,
+   and validate campaign load, quest rewards, and victory/defeat end to end.
+   Campaign saves include the world node; battle save/load functions exist but
+   are not wired into a player-facing battle save/resume flow. Decide whether
+   that flow is needed for the intended slice.
+2. **Readable turn economy** — bring a turn-order preview back to the current
+   floating combat HUD and make its assumption explicit: future turns are
+   estimated at full move+action cost until the unit actually acts. Balance
+   speed, move/action/wait weights, and AI behavior. In particular, enemies
+   currently exhaust movement even when they remain still; decide whether that
+   should incur a movement cost rather than a wait cost.
+3. **Enemy tactical depth** — AI has movement and basic attacks, but not skill
+   selection/casting. Add enemy skill use and test positioning, targeting, MP
+   costs, and encounter balance.
+4. **Battle items decision** — equipment/inventory and shop transactions exist,
+   but the battle action menu has no consumable-item action. Decide whether it
+   belongs in the core loop; if it does, design item effects, targeting,
+   action cost, and inventory persistence.
+5. **Enough encounters and progression to validate the loop** — expand and
+   balance enemy archetypes, maps, objectives, skills and rewards, and verify
+   progression across a complete campaign path. Passive/reaction skills and
+   promotions remain design-dependent rather than prerequisites by default.
 
 ### Category A — Campaign loop & economy
 
 - **Gold / currency** — **(M1 — shipped 2026-09-12)** campaign purse in
   `PartyContext` (starting kit `kStartingGold`, victory rewards, save v2,
-  shown in the Party window + victory overlay). Remaining income sources:
-  item sell value, quest rewards.
+  shown in the Party window + victory overlay). Shop selling and quest rewards
+  are also implemented.
 - **Item drops** — **(M1 — shipped 2026-09-12)** per-battle drop tables via
   `BattleRewards.items` (gear keys resolved by `GearCatalog::findByKey`).
   More drop item variety can come with new catalog content.
@@ -65,8 +96,8 @@ before the tavern becomes the quest-giver). True hard no-go items live in
 - **Save fidelity** — **(M1 gold portion — shipped 2026-09-12; format v2)** and
   **(M2 quest portion — shipped 2026-09-13; format v3)**: gold, roster
   equipment, inventory, EXP persist; the campaign save now also persists quest
-  state (`questLog`). Remaining: world position and progression state for
-  future meta-systems.
+  state (`questLog`) and world-map position. Future meta-systems will need
+  their own persistence; battle save/resume is not yet a player-facing flow.
 
 ### Category B — Progression & combat depth
 
@@ -78,8 +109,8 @@ before the tavern becomes the quest-giver). True hard no-go items live in
   `powerPerLevel` per learned level (`makeHitContext` reads the skill's
   progression level; enemies without progression fight at authored power),
   and the real active skills now level to 3 (costs 1/1/2 pts). Remaining:
-  passive/reaction combat effects, the promotion class tree, and a level-up
-  notification in the victory screen. (`design/UNIT_PROGRESSION.md` is the design source.)
+  passive/reaction combat effects and the promotion class tree. The victory
+  screen lists level-ups. (`design/UNIT_PROGRESSION.md` is the design source.)
 - **Status effect pipeline** — **(M5 slice 1 shipped 2026-09-15)**
   `StatusType`/`ActiveStatus`/`StatusEffectApply` model, `Unit` apply/tick
   (DoT stacking, turn locks, sleep-breaks-on-damage), skill JSON `statuses`
@@ -97,12 +128,8 @@ before the tavern becomes the quest-giver). True hard no-go items live in
   victory rule, turn-gated one-shot wave events (`BattleEvent.minTurn`/`once`),
   `EnemyDefinition.level` honoured via `UnitSpawn.level`. Remaining: more
   maps, enemy skill casting, balance pass.
-- **Skill meta** — passive/equippable skills; multi-cast chains (previously
-  deferred); rider debuffs already partially wired.
-- **Battle variety** — more maps, enemy archetypes (Bandit Chief + Raiders
-  shipped in the boss arena); terrain modifiers are live (M5 slice 1, see
-  status pipeline above). Remaining: more maps, enemy skill casting, boss
-  scripting variety, balance pass over front/side/rear and skills (MP costs).
+- **Skill meta** — passive/reaction effects and multi-cast chains remain design
+  choices; active skill equip/learning and some status riders already exist.
 
 ### Category C — Presentation & platform
 
@@ -111,9 +138,9 @@ before the tavern becomes the quest-giver). True hard no-go items live in
 - **Animation / VFX** — real action & skill animation pipeline beyond the
   current `CombatAnimationSystem` rings/diamonds; hit-stop, screen shake,
   projected damage numbers.
-- **Audio** — **the engine has no audio backend at all** (only a persisted
-  "Music Volume" setting row). Requires an engine-side audio module, then
-  game-side music/SFX catalogs. Independent milestone with engine investment.
+- **Audio** — the game-side `AudioManager` uses SDL mixer and supports cached
+  music/effects and volume settings. Sound assets and gameplay/UI cue wiring
+  remain; an engine-side backend is not required by the current implementation.
 - **UI polish & onboarding** — portraits, transitions, save prompts, and a
   short controls tutorial for the battle flow (battle controls tutorial
   shipped 2026-09-24; shown once per new game at first combat start).
@@ -138,5 +165,4 @@ before the tavern becomes the quest-giver). True hard no-go items live in
    Remaining slices: more content, enemy skill casting, balance.
 6. **M6 — Presentation/platform**: sprites, VFX, audio, onboarding polish.
 
-Audio (M6) is the only item that forces engine work; budget it separately or
-start it early in parallel if sound matters for the game feel.
+Presentation work can proceed alongside the core priorities above.

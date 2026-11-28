@@ -44,6 +44,17 @@ void DeploymentSystem::initialize(int maxUnits,
             .locked = true,
             .critical = rule.isCritical,
         });
+
+        const bool inRoster = std::any_of(m_partyEntries.begin(), m_partyEntries.end(), [&](const DeploymentEntry &e)
+                                          { return e.instanceId == unit->instanceId; });
+        if (!inRoster)
+        {
+            m_partyEntries.push_back(DeploymentEntry{
+                .instanceId = unit->instanceId,
+                .templatePath = unit->templatePath,
+                .position = rule.position,
+            });
+        }
     }
 
     // Land the initial selection on the first unplaced roster member —
@@ -180,59 +191,6 @@ bool DeploymentSystem::placeGrabbed(Vec2i pos)
     placed.position = pos;
     m_deployed.push_back(std::move(placed));
     m_grabbedInstanceId = -1;
-
-    // Land the selection on whichever unplaced unit is first in roster
-    // order — same rule every time, regardless of whether this was a
-    // fresh pick or a reposition. If everything is placed, selection just
-    // stays put.
-    for (std::size_t i = 0; i < m_partyEntries.size(); ++i)
-    {
-        if (!isUnitPlaced(m_partyEntries[i].instanceId))
-        {
-            m_selectedIndex = i;
-            break;
-        }
-    }
-
-    return true;
-}
-
-bool DeploymentSystem::swapGrabbedWithPlacedAt(Vec2i pos)
-{
-    if (!m_initialized || !hasGrabbedUnit())
-        return false;
-
-    if (!isSpawnTile(pos))
-        return false;
-
-    const DeploymentEntry *occupant = deployedEntryAt(pos);
-    if (!occupant || occupant->locked)
-        return false;
-
-    const int occupantId = occupant->instanceId;
-    const DeploymentEntry *grabbed = grabbedEntry();
-    if (!grabbed)
-        return false;
-
-    const std::string templatePath = grabbed->templatePath;
-    const int grabbedId = grabbed->instanceId;
-
-    // Remove B from the field, place A in its slot.
-    if (!unplaceUnit(occupantId))
-        return false;
-
-    DeploymentEntry placedA{
-        .instanceId = grabbedId,
-        .templatePath = templatePath,
-        .position = pos,
-        .facing = grabbed->facing,
-    };
-    m_deployed.push_back(std::move(placedA));
-
-    // B is now the one in hand.
-    m_grabbedInstanceId = -1;
-    grabUnit(occupantId);
-
     return true;
 }
 
@@ -261,37 +219,34 @@ bool DeploymentSystem::setFacing(int instanceId, IsoDirection facing)
     return true;
 }
 
-void DeploymentSystem::cycleSelection(int delta)
+void DeploymentSystem::cycleSelection(int delta, bool includePlaced)
 {
     if (m_partyEntries.empty())
         return;
 
     const int count = static_cast<int>(m_partyEntries.size());
-    // Find next unplaced unit, or just next unit if all placed?
-    // For better UX, try to cycle to next unplaced after placing
-    int start = static_cast<int>(m_selectedIndex);
-    for (int i = 1; i <= count; ++i)
+    const int step = delta < 0 ? -1 : 1;
+
+    // The roster is finite: walk in the requested direction and stop at the
+    // ends instead of wrapping. With includePlaced the walk visits deployed
+    // units too (how the player reaches one to pick it back up); while a unit
+    // is held only unplaced units are valid, so cycling can never drop the held
+    // unit for a duplicate.
+    for (int idx = static_cast<int>(m_selectedIndex) + step; idx >= 0 && idx < count; idx += step)
     {
-        int idx = (start + delta * i + count) % count;
-        if (!isUnitPlaced(m_partyEntries[idx].instanceId))
+        if (includePlaced || !isUnitPlaced(m_partyEntries[idx].instanceId))
         {
             m_selectedIndex = static_cast<std::size_t>(idx);
             break;
         }
     }
 
-    // Cycling while holding a unit swaps what's in hand: drop whatever was
-    // grabbed (it simply returns to the roster unplaced — it was never
-    // placed on the field, so there's nothing to unplace), then grab the
-    // newly-selected entry instead.
-    if (hasGrabbedUnit())
+    // Cycling while holding a unit swaps what's in hand: whatever was grabbed
+    // returns to the roster unplaced, and the newly-selected entry is grabbed.
+    if (hasGrabbedUnit() && !isUnitPlaced(m_partyEntries[m_selectedIndex].instanceId))
     {
-        // Don't let cycling while holding create copies of placed units
-        if (!isUnitPlaced(m_partyEntries[m_selectedIndex].instanceId))
-        {
-            m_grabbedInstanceId = -1;
-            grabUnit(m_partyEntries[m_selectedIndex].instanceId);
-        }
+        m_grabbedInstanceId = -1;
+        grabUnit(m_partyEntries[m_selectedIndex].instanceId);
     }
 }
 

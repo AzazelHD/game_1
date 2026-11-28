@@ -113,6 +113,10 @@ struct SkillData
     // pops in turn (a shiva-style wide explosion: one burst, then N damage
     // numbers). Author `"effectPerTarget": false` on a skill to override.
     bool effectPerTarget = true;
+    bool targetAllEnemies = false;
+    bool targetAllUnits = false;
+
+    [[nodiscard]] bool targetsAll() const { return targetAllEnemies || targetAllUnits; }
 
     // ── Debug / scripted-assist flags ────────────────────────────────────────
     //

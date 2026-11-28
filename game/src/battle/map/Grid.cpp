@@ -57,16 +57,6 @@ size_t Grid::getIndex(Vec2i pos) const
            static_cast<size_t>(pos.x);
 }
 
-// ---------------------- NEW SAFE LAYER ----------------------
-
-const Tile *Grid::tryGetTile(Vec2i pos) const
-{
-    if (!isValid(pos))
-        return nullptr;
-
-    return &m_tiles[getIndex(pos)];
-}
-
 int Grid::getMoveCost(Vec2i /*from*/, Vec2i to) const
 {
     if (!isValid(to))

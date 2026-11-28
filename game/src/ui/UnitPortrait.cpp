@@ -141,7 +141,7 @@ Rectf UnitPortrait::renderFromStats(Renderer *renderer,
     const std::string portraitPath = resolvePortraitPath(spriteSetId);
     const bool hasImage = !portraitPath.empty();
 
-    const float totalW = textW + (hasImage ? imageW : 0.0f);
+    const float totalW = textW + imageW;
     const Rectf box{topLeft.x, topLeft.y, totalW, h};
 
     renderer->setBlendMode(Renderer::BlendMode::Blend);
@@ -153,40 +153,34 @@ Rectf UnitPortrait::renderFromStats(Renderer *renderer,
     Rectf textRect = box;
     Rectf imageRect{};
 
-    if (hasImage)
+    if (style.mirrored)
     {
-        if (style.mirrored)
-        {
-            textRect = Rectf{box.x, box.y, textW, box.h};
-            imageRect = Rectf{box.x + textW, box.y, imageW, box.h};
-        }
-        else
-        {
-            imageRect = Rectf{box.x, box.y, imageW, box.h};
-            textRect = Rectf{box.x + imageW, box.y, textW, box.h};
-        }
+        textRect = Rectf{box.x, box.y, textW, box.h};
+        imageRect = Rectf{box.x + textW, box.y, imageW, box.h};
+    }
+    else
+    {
+        imageRect = Rectf{box.x, box.y, imageW, box.h};
+        textRect = Rectf{box.x + imageW, box.y, textW, box.h};
+    }
 
-        if (Texture *portrait = renderer->loadTexture(portraitPath.c_str()))
-        {
-            renderer->setTextureScaleMode(portrait, Renderer::ScaleMode::Nearest);
-            renderer->setTextureAlphaMod(portrait, style.transparent ? 0.45f : 1.0f);
-            const Vec2f texSize = renderer->getTextureSize(portrait);
-            renderer->drawTexture(portrait,
-                                  Recti{0, 0, static_cast<int>(texSize.x), static_cast<int>(texSize.y)},
-                                  Rectf{imageRect.x + 2.0f, imageRect.y + 2.0f, imageRect.w - 4.0f, imageRect.h - 4.0f},
-                                  style.mirrored);
-            delete portrait;
-        }
-        else
-        {
-            // No real sprite on disk yet — placeholder circle+letter sized
-            // to fill the image slot, letter drawn larger than the map/hand
-            // version to fit the bigger box.
-            const float diameter = std::min(imageRect.w, imageRect.h) - 4.0f * scale;
-            const Vec2f center{imageRect.x + imageRect.w * 0.5f, imageRect.y + imageRect.h * 0.5f};
-            const std::string letter = name.empty() ? std::string() : std::string(1, name[0]);
-            drawPlaceholderSprite(renderer, font, center, diameter, style.team, letter);
-        }
+    if (Texture *portrait = hasImage ? renderer->loadTexture(portraitPath.c_str()) : nullptr)
+    {
+        renderer->setTextureScaleMode(portrait, Renderer::ScaleMode::Nearest);
+        renderer->setTextureAlphaMod(portrait, style.transparent ? 0.45f : 1.0f);
+        const Vec2f texSize = renderer->getTextureSize(portrait);
+        renderer->drawTexture(portrait,
+                              Recti{0, 0, static_cast<int>(texSize.x), static_cast<int>(texSize.y)},
+                              Rectf{imageRect.x + 2.0f, imageRect.y + 2.0f, imageRect.w - 4.0f, imageRect.h - 4.0f},
+                              style.mirrored);
+        delete portrait;
+    }
+    else
+    {
+        const float diameter = std::min(imageRect.w, imageRect.h) - 4.0f * scale;
+        const Vec2f center{imageRect.x + imageRect.w * 0.5f, imageRect.y + imageRect.h * 0.5f};
+        const std::string letter = name.empty() ? std::string() : std::string(1, name[0]);
+        drawPlaceholderSprite(renderer, font, center, diameter, style.team, letter);
     }
 
     const float pad = kPaddingX * scale;
@@ -202,23 +196,12 @@ Rectf UnitPortrait::renderFromStats(Renderer *renderer,
     std::snprintf(hpBuf, sizeof(hpBuf), "HP %d/%d", currentHp, maxHp);
     std::snprintf(mpBuf, sizeof(mpBuf), "MP %d/%d", currentMp, maxMp);
 
-    // Small dedicated slot for the "already placed" marker, right before the
-    // level number — only takes up space when actually shown.
-    const float markerW = style.showPlacedMarker ? 20.0f * scale : 0.0f;
-
     if (!style.mirrored)
     {
         renderText(renderer, font, name,
-                   Rectf{textRect.x + pad, textRect.y + nameY, textRect.w - 2.0f * pad - 76.0f * scale - markerW, lineH},
+                   Rectf{textRect.x + pad, textRect.y + nameY, textRect.w - 2.0f * pad - 76.0f * scale, lineH},
                    UITheme::Text,
                    HorizontalAlign::Left);
-        if (style.showPlacedMarker)
-        {
-            renderText(renderer, font, "X",
-                       Rectf{textRect.x + textRect.w - 76.0f * scale - pad - markerW, textRect.y + nameY, markerW, lineH},
-                       Color{220, 60, 60, 255},
-                       HorizontalAlign::Center);
-        }
         renderText(renderer, font, levelBuf,
                    Rectf{textRect.x + textRect.w - 72.0f * scale - pad, textRect.y + nameY, 72.0f * scale, lineH},
                    UITheme::Text,
@@ -238,15 +221,8 @@ Rectf UnitPortrait::renderFromStats(Renderer *renderer,
                    Rectf{textRect.x + pad, textRect.y + nameY, 72.0f * scale, lineH},
                    UITheme::Text,
                    HorizontalAlign::Left);
-        if (style.showPlacedMarker)
-        {
-            renderText(renderer, font, "X",
-                       Rectf{textRect.x + 76.0f * scale + pad, textRect.y + nameY, markerW, lineH},
-                       Color{220, 60, 60, 255},
-                       HorizontalAlign::Center);
-        }
         renderText(renderer, font, name,
-                   Rectf{textRect.x + 76.0f * scale + pad + markerW, textRect.y + nameY, textRect.w - 2.0f * pad - 76.0f * scale - markerW, lineH},
+                   Rectf{textRect.x + 76.0f * scale + pad, textRect.y + nameY, textRect.w - 2.0f * pad - 76.0f * scale, lineH},
                    UITheme::Text,
                    HorizontalAlign::Right);
         renderText(renderer, font, hpBuf,
@@ -257,6 +233,12 @@ Rectf UnitPortrait::renderFromStats(Renderer *renderer,
                    Rectf{textRect.x + pad, textRect.y + mpY, textRect.w - 2.0f * pad, lineH},
                    UITheme::Text,
                    HorizontalAlign::Right);
+    }
+
+    if (style.dimPortrait)
+    {
+        renderer->setDrawColor(Color{0, 0, 0, 150});
+        renderer->fillRect(imageRect);
     }
 
     // EXP bar — a thin track under the MP line spanning the text column.

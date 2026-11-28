@@ -21,9 +21,11 @@ struct UIEvent;
 struct ButtonMenuConfig
 {
     ButtonMenuWindow::TextAlign textAlign = ButtonMenuWindow::TextAlign::Center;
-    bool anchorBottomRight = false;
+    bool dockRight = false;
+    // Opens as a compact popup in the play field's bottom-right corner.
+    // Takes precedence over dockRight.
+    bool cornerPopup = false;
     bool centerHorizontally = false;
-    Vec2f bottomRightMargin{16.0f, 16.0f};
     std::optional<Vec2f> panelPosition;
 };
 
@@ -54,9 +56,7 @@ public:
     void showInspectWindow(Unit *unit);
     [[nodiscard]] bool hasInspectWindowOpen() const { return m_inspectWindow != nullptr; }
     void showStatusMenu(Unit *unit);
-    void openStatusMenu(Unit *unit);
     void openUnitInspectMenu(Unit *unit);
-    void showInspectWindowFromTemplate(const std::string &templatePath);
 
     // Routes a UIManager event addressed to any window this controller
     // owns (BattleActionMenu, BattleSkillMenu, BattleInspectMenu,
@@ -77,6 +77,7 @@ private:
     // A row move then re-targets that text instead of leaving a stale
     // description up. Reset whenever the skill list is (re)opened.
     bool m_skillDetailVisible = false;
+    bool m_restoreSkillsSelection = false;
 
     std::vector<BattleMenuItem> m_skillMenuItems;
     std::vector<BattleMenuItem> m_actionMenuItems;

@@ -128,7 +128,6 @@ void HumanTurnController::handleActiveTurn(const Input &input)
         {
             Vec2i targetPos = ctx.cursor.getPosition();
             Unit *target = unitAt(ctx.session.getUnitPtrs(), targetPos, /*enemiesOnly=*/!supportive);
-
             // Supportive cast on a hostile tile / hostile cast on a friendly
             // tile is not allowed. For single-target (area 0) the tile must
             // even hold a unit at all.

@@ -39,13 +39,7 @@ public:
         return push<TWindow>(std::forward<TArgs>(args)...);
     }
 
-    void popTop();
     void popById(WindowId id);
-    // Hides a window in place instead of destroying it (see UIWindow::
-    // setVisible). Use this instead of popById for persistent windows —
-    // popById would erase the unique_ptr and dangle any raw pointer an
-    // owner (e.g. BattleUIManager) cached for reuse.
-    void hideById(WindowId id);
     bool hasWindow(WindowId id) const;
     void clear();
 

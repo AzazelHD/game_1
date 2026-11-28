@@ -5,6 +5,10 @@
 #include <optional>
 
 class Camera;
+#ifdef _DEBUG
+class Renderer;
+namespace battleworld { struct AnchorContext; }
+#endif
 
 // Camera focus choreography for one battle frame.
 //
@@ -13,12 +17,8 @@ class Camera;
 // bounds and which axes can pan at all come from the Camera itself
 // (Camera::getPanAxes), so there is a single source of truth for both.
 //
-//   Free            - camera DEAD ZONE: a centred rectangle covering 80% of the
-//                     play field. While the cursor's walkable floor surface is
-//                     inside it the camera does not move; once it crosses an
-//                     edge the camera pans by the minimum needed to bring it
-//                     back (both axes on a diagonal crossing), then stops. No
-//                     follow-cam, no recentering.
+//   Free            - cursor dead-zone panning, with optional vertical tracking
+//                     during human turns. Walking units are followed on both axes.
 //
 //                     The test uses the tile's FLOOR SURFACE, not its grid
 //                     anchor: height layers are Y offsets, so an elevated
@@ -31,12 +31,12 @@ class Camera;
 //                     gaps match. Dead zone fractions and easing live in
 //                     config/UiTuning.h.
 //
-//   ResolutionCast  - glide to the caster while the cast animation plays.
-//   ResolutionTrack - snap to each hit target as its effect plays; target-all
-//                     skills (castOncePerArea) stay on the caster.
+// Player target confirmation centres the focused unit; confirmed actions
+// frame the midpoint of the caster and selected tile. Global skills frame
+// each target during playback.
 //
-// Dialogue beats glide to the speaker. After any scripted beat the camera eases
-// back to the framing it had before the beat started.
+// Dialogue beats glide to the speaker. Free-mode dead-zone tracking restores
+// pre-beat framing; vertical tracking resumes following its subject instead.
 //
 // An axis the map does not overflow is never panned (the Camera pins it).
 //
@@ -62,15 +62,31 @@ public:
         Vec2i casterTile{-1, -1};
         Vec2i focusTile{-1, -1}; // current hit target / blast tile
         bool stayOnCaster = false;
+        bool centerCursor = false;
+        bool frameActionMidpoint = false;
+        std::optional<Vec2f> centerOnIso;
+        bool quickCenter = false;
+        int casterHeight = 0;
+        int focusHeight = 0;
+        bool followVertical = false;
+        bool followMovement = false;
+        Vec2f followTile{0.0f, 0.0f};
+        float followHeight = 0.0f;
         Vec2f tileSize{0.0f, 0.0f};
     };
 
     bool update(float dt, Camera &camera, Vec2f viewSize, const Context &ctx);
+    bool isCenteredOn(const Camera &camera, Vec2f viewSize, Vec2f iso) const;
 
     // Centres the camera on the cursor's floor surface in one step (clamped to
     // the map). Called on scene entry, where update() does not run during the
     // fade-in, so the battle opens on the cursor rather than the map origin.
     void frameCursor(Camera &camera, Vec2f viewSize, const Context &ctx);
+    void startTurnFocus(Vec2i tile, int height, bool cancelOnCursorChange = true);
+#ifdef _DEBUG
+    void renderDebug(Renderer &renderer, const battleworld::AnchorContext &ctx,
+                     std::optional<Vec2i> actor, std::optional<Vec2i> target) const;
+#endif
 
 private:
     bool updateTrack(Camera &camera, Vec2f viewSize, const Context &ctx, float dt);
@@ -82,4 +98,8 @@ private:
     bool m_inScriptedBeat = false;
     bool m_returningToBeat = false;
     Vec2f m_beatOffset{0.0f, 0.0f};
+    std::optional<Vec2i> m_turnFocus;
+    int m_turnFocusHeight = 0;
+    bool m_cancelTurnFocusOnCursorChange = true;
+    std::optional<Vec2f> m_lastMovementIso;
 };

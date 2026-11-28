@@ -7,6 +7,7 @@
 #include "battle/map/BattleMap.h"
 #include "battle/map/AttackRange.h"
 #include "data/SkillLoader.h" // SkillData
+#include "renderer/BattleWorldProjection.h"
 
 void PendingAttackController::begin(Unit *active, Vec2i targetPos, Unit *directTarget,
                                     const SkillData *skill, const RangeRule &rule,
@@ -21,7 +22,16 @@ void PendingAttackController::begin(Unit *active, Vec2i targetPos, Unit *directT
     if (!active)
         return;
 
-    if (skill && skill->area > 0)
+    if (skill && skill->targetsAll())
+    {
+        for (Unit *u : units)
+            if (u && !u->isDead() && (skill->targetAllUnits || u->getTeam() != active->getTeam()))
+                m_targets.push_back(u);
+        const auto selected = std::find(m_targets.begin(), m_targets.end(), directTarget);
+        if (selected != m_targets.end())
+            m_focus = static_cast<int>(selected - m_targets.begin());
+    }
+    else if (skill && skill->area > 0)
     {
         // AoE hits everyone in range regardless of team — including the
         // caster themself if they're standing in the blast. Only
@@ -46,6 +56,14 @@ void PendingAttackController::begin(Unit *active, Vec2i targetPos, Unit *directT
         m_tiles.insert(u->getPosition());
 }
 
+std::optional<Vec2f> PendingAttackController::focusedTargetCenter(const BattleMap &map, int tileWidth, int tileHeight) const
+{
+    const Unit *unit = focusedTarget();
+    if (unit)
+        return battleworld::tileSurfaceIso(map, unit->getPosition(), tileWidth, tileHeight);
+    return std::nullopt;
+}
+
 void PendingAttackController::cycleFocus(int delta)
 {
     if (m_targets.empty())
@@ -62,7 +80,7 @@ void PendingAttackController::clear()
     m_focus = 0;
 }
 
-Unit *PendingAttackController::focusedTarget()
+Unit *PendingAttackController::focusedTarget() const
 {
     if (m_targets.empty())
         return nullptr;

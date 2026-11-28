@@ -55,7 +55,7 @@ The game owns all domain logic:
 - `unit/`: unit runtime model, progression, `SkillProgression` (skill points/levels), `StatusEffect` (statuses, buffs/debuffs), and template-driven factory construction.
 - `systems/`: deployment, combat animation event queue, `CombatVfxLibrary`,
   `MovementCommitSystem`, and `BattleCameraController` (the single camera
-  authority: a **camera dead zone** — a centred 80%-of-play-field rectangle the
+  authority: a **camera dead zone** — a centred rectangle the
   cursor's *walkable floor surface* (anchor lifted by the tile's height level)
   must stay inside, with a minimum-displacement pan the moment it crosses an
   edge, per-axis gated so an axis the board fits on never pans; a map whose
@@ -66,7 +66,18 @@ The game owns all domain logic:
   tactical framing when they end** (they centre on a unit, and the cursor
   usually still sits inside that parked position's dead zone — so without the
   restore the view would stay stuck on the beat's subject); driven from both
-  deployment and combat by `BattleState::updateCamera()`).
+  deployment and combat by `BattleState::updateCamera()`). Turns start
+  with an eased pan to the active unit. During human combat, horizontal cursor
+  tracking keeps the dead zone while vertical tracking follows the cursor.
+  During a player or enemy walk, the camera follows the interpolated unit on
+  both axes and eases toward its height-adjusted position. Confirmation frames
+  the selected target, including when cycling through an AoE or global skill.
+  Ordinary player action playback frames the height-adjusted caster/target
+  midpoint. Global skill playback centers each target in turn and waits until
+  the camera settles before showing that target's effect. Bounds may prevent
+  exact centering.
+  Debug builds toggle camera markers with P: white viewport center, cyan actor,
+  red target, and yellow actor-target line and midpoint.
 - `ui/`: battle-specific windows (deployment, inspect, panel).
 
 ### `ai/`
@@ -79,18 +90,23 @@ The game owns all domain logic:
   Culling and the backdrop use the live camera viewport (the play field), not a
   fixed design size.
 - `BattleRendererContext`: read-only render input contract.
-- `BattleLayout`: framed battle layout — computes the permanent side-rail width,
-  the centred `playRect`, the integer `artScale` (device px per source texel) and
-  the continuous `worldScale` (the exact ratio the output height implies) from
-  the native output size. `BattleState` folds `worldScale / artScale` into the
-  battle camera's zoom, so tiles keep a constant size relative to the window at
-  resolutions between integer art-scale steps. Rebuilt on resize by
+- `BattleLayout`: battle layout — `BattleLayoutMode::Framed` computes the
+  deployment side-rail width and centred `playRect`;
+  `BattleLayoutMode::Fullscreen` sets `railW = 0` and makes the play rect the
+  whole output for combat. Both modes compute the integer `artScale` (device px
+  per source texel) and the continuous `worldScale` (the exact ratio the output
+  height implies) from the native output size. `BattleState` folds
+  `worldScale / artScale` into the battle camera's zoom, so tiles keep a
+  constant size relative to the window at resolutions between integer art-scale
+  steps. Rebuilt on resize and when the deployment→combat phase flips by
   `BattleState`.
-- `BattleWorldProjection`: shared tile→screen anchor math (Camera projection +
-  elevation) for world-anchored VFX and floating damage text.
+- `BattleWorldProjection`: shared height-adjusted isometric tile positions for
+  camera framing, and tile-to-screen anchors for world VFX and floating damage
+  text.
 - `config/UiTuning.h`: designer-facing constants (`Tuning::Camera`,
-  `Tuning::Cursor`, `Tuning::Layout`) — dead-zone fractions per axis, cursor
-  marker headroom, ease/glide times, map-edge margin, marker size, rail sizing.
+  `Tuning::Cursor`, `Tuning::Layout`, `Tuning::Rails`, `Tuning::CombatHud`) —
+  dead-zone fractions per axis, cursor marker headroom, ease/glide times,
+  map-edge margin, marker size, rail sizing, and floating combat card sizes.
   See `TUNING.md` for the full "where do I change X" map.
 - Camera pan range has one source of truth: `Camera::getPanAxes()` (engine)
   reports the axes the padded map overflows; `BattleCameraController` and
@@ -136,6 +152,11 @@ The game owns all domain logic:
 - `PartyContext`: campaign-lifetime owner of roster, party, gold, shared Inventory,
   and GearCatalog.
 - `QuestLog`: active/completed quest state, persisted in the campaign save.
+- `AudioManager`: owns the SDL mixer, caches loaded effects/music, and exposes
+  overlapping one-shot effects and looping music. Master and music volume
+  settings apply live. Scenes/controllers should choose semantic cues and call
+  the manager; widgets do not own audio devices or sound assets. No sounds are
+  assigned yet. Failed device, load, or playback operations are logged.
 
 ### `inventory/`
 
@@ -180,32 +201,41 @@ See `DATA_SCHEMAS.md` for map/unit/skill structures.
 Battle rendering uses two coordinate spaces, deliberately kept separate:
 
 - **World / play field** — the battlefield renders into a `Renderer` **world
-  buffer** sized to the framed layout's `playRect` (native pixels) and is
-  blitted **1:1**, so the art stays pixel-crisp. The `Camera` viewport is the
-  play rect and its render scale is an **integer** device-px-per-texel
-  (`BattleLayout::artScale`, the largest whole multiple at or below the 720p
-  baseline ratio, so tiles are never magnified past it); the camera's zoom also
-  carries the layout's resolution compensation (`worldScale / artScale`), so the
-  world occupies the same fraction of the window at every resolution rather than
-  shrinking between art-scale steps (a 900p window draws tiles 1.25× a 720p one,
-  matching its 1.25× larger window). All world draws (tiles,
-  units, cursor, VFX, floating text, debug) go through the camera into this pass
-  via `beginLogicalPass()` / `endLogicalPass()`.
+  buffer** sized to the layout's `playRect` (native pixels) and is blitted
+  **1:1**, so the art stays pixel-crisp. During deployment the play rect is the
+  framed middle band; during combat it is the **whole window**. The `Camera`
+  viewport follows the play rect and its render scale is an **integer**
+  device-px-per-texel (`BattleLayout::artScale`, the largest whole multiple at
+  or below the 720p baseline ratio, so tiles are never magnified past it); the
+  camera's zoom also carries the layout's resolution compensation
+  (`worldScale / artScale`), so the world occupies the same fraction of the
+  window at every resolution rather than shrinking between art-scale steps (a
+  900p window draws tiles 1.25× a 720p one, matching its 1.25× larger window).
+  All world draws (tiles, units, cursor, VFX, floating text, debug) go through
+  the camera into this pass via `beginLogicalPass()` / `endLogicalPass()`.
 - **Design / UI** — menus, dialogs, HUD text and screen-anchored effects are
   laid out in the 1280×720 (`GameConstants::VIEW_*`) design space and mapped to
-  the window by the renderer's letterbox transform, exactly as before.
+  the window by the renderer's letterbox transform, exactly as before. The
+  full-window combat HUD (`UnitPanelWindow`: bottom-left actor card,
+  bottom-right target panel) renders here, through `UIManager`, so its text
+  stays crisp and it floats over the world without stealing a rail. While
+  aiming, the target panel shows the unit under the battle cursor and its HP;
+  after selection it shows the locked targets and damage prediction.
 - **Rails / backdrop** — the map's sky is drawn across the **whole window** in
   raw native pixels, between `endWorldPass()` and `blitWorldBuffer()`, so the
   world composites over a continuous themed backdrop (the island floating on
-  the sky). The permanent side rails are then a **vignette + hairline** layered
-  over that sky via `beginNativeOverlay()` / `endNativeOverlay()` — not an
-  opaque panel. Tier 2 parallax layers slot between the sky and the world blit.
+  the sky). In **framed deployment** the side rails are a **vignette + hairline**
+  layered over that sky via `beginNativeOverlay()` / `endNativeOverlay()`, and
+  the native deployment carousel/art are drawn in that overlay. In
+  **full-window combat** `railW == 0`, so there is no native rail overlay — the
+  floating design-space HUD is the only chrome. Tier 2 parallax layers slot
+  between the sky and the world blit.
 
-`BattleLayout` (game) owns the rail/play-rect/art-scale math; the engine exposes
-only the primitives (`Renderer::getOutputSize`, `setWorldBufferSize`,
+`BattleLayout` (game) owns the mode/rail/play-rect/art-scale math; the engine
+exposes only the primitives (`Renderer::getOutputSize`, `setWorldBufferSize`,
 `begin/endNativeOverlay`, `Camera::getViewportSize`). See
-`design/FRAMED_LAYOUT.md` for the staged rollout (M1 shipped: rails + crisp play
-field; M2+ move the HUD content into the rails and the UI to a native layout).
+`design/FRAMED_LAYOUT.md` for the deployment composition and
+`design/BATTLE_HUD_V2.md` for the floating combat HUD revision.
 
 ## Current Gaps and Follow-Ups
 

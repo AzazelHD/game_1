@@ -15,8 +15,8 @@
   "element": "neutral",
   "skillAccuracy": 100,
 
-  "range": 1,
-  "heightTolerance": 0,
+  "range": 10,
+  "heightTolerance": 10,
   "area": 0,
   "mpCost": 0,
   "effectTypes": ["ko"]

@@ -7,13 +7,48 @@
 
 - **Build**: Game DEV green (`tools\build_debug.bat`); engine consumed from `../engine/build`.
 - **Battle camera**: knobs in `game/src/config/UiTuning.h` - `kDeadZoneFractionX` 0.55,
-  `kDeadZoneFractionY` 0.75, `kMarkerHeadroom` = `Cursor::kHoverOffset`. Mapped in `TUNING.md`.
+  `kDeadZoneFractionY` 0.70, `kMarkerHeadroom` = `Cursor::kHoverOffset`. Mapped in `TUNING.md`.
 - **Open**: the manual checks under "Verification & Regression" below, the unchecked items in
   `archive/MILESTONES.md`, and the UX backlog. Forward work lives in `ROADMAP.md`.
 
+## Current core priorities
+
+- [ ] Restore a readable turn-order preview in the floating battle HUD; make
+      clear that future actions are estimated at full move+action cost.
+- [ ] Decide and implement enemy skill selection and tactical use.
+- [ ] Decide whether consumable items should be usable in battle; if so, add
+      the inventory action, targeting, turn cost, and persistence.
+- [ ] Exercise campaign save/load and quest rewards end to end; decide whether
+      battle save/resume should be exposed. Battle save functions exist, but
+      no battle save/load flow currently calls them.
+- [ ] Balance turn costs, AI movement and target choice, and skill/MP costs.
+      An enemy currently exhausts movement even if it stays put, so a no-attack
+      turn is charged as movement rather than a pure wait; decide whether that
+      is intended before changing it.
+- [ ] Extend regression tests and perform the manual checks below, especially
+      deployment-to-combat continuity, walking, global targeting, save/load,
+      victory and defeat.
+
 ## Bugs & regressions
 
-_All entries below are fixed and kept for history; add new ones at the top._
+_Open verification items come first; fixed entries below are kept for history._
+
+- [ ] Manual QA: check turn pans and player/enemy walk tracking on both axes
+      at map edges and height changes, the Debug P camera markers, and AoE and
+      Super Unit all-enemy previews when cycling targets, including distant
+      targets, sequential flame/damage playback, global
+      confirmation cancellation and the all-units targeting mode. Verify the
+      deployment-to-combat transition has no flash and units visibly walk.
+- [ ] Manual QA: check free-cursor portraits, hold navigation and wrap at the
+      inventory/shop ends, recruit inspection, quest journal, and battle camera
+      targeting and midpoint framing on small and large maps. Shop Q/E category
+      filters are reserved for later.
+- [ ] Manual QA: aim an attack and a skill at different units and empty tiles;
+      the hovered unit's HP should appear immediately, disappear on empty tiles,
+      and switch to the locked target prediction after Enter. Check Back and
+      AoE/global target cycling still work.
+- [ ] Add sound assets and connect semantic UI/battle/music cues to
+      `AudioManager`; no effects or music are assigned yet.
 
 - [x] **Camera: cursor lost at top tile / uneven top-bottom gap**: the camera
       reserved `hover + triH` (70) above the floor although the marker only
@@ -288,13 +323,17 @@ _All entries below are fixed and kept for history; add new ones at the top._
       (`endWorldPass`/`blitWorldBuffer`) that Tier 2 parallax slots into.
       _Files: `BattleState` (`renderBackdrop`/`renderRails`), engine
       `renderer/Renderer`._
-- [ ] **Framed layout — M2 (rail content)**: left rail = actor card (portrait,
-      HP/MP, statuses, selected action); right rail = turn queue, swapping to a
-      target card while aiming/resolving (predicted DMG/ACC) and reading as a
-      brief duel on the strike. Reuse `UnitPanelWindow`
-      (`setSingle`/`setDuel`) and move the battle unit panels off the window
-      corners into the rails. _Files: `battle/ui/*`, `BattleState`
-      (`syncUnitPanelWindow`)._
+- [x] **Framed layout — M2 (rail content)**: native left actor card with
+      debug-circle portrait, name, level/EXP bar, HP/MP, status badges, and
+      current action/skill; right rail lists the next 15 turns vertically and
+      switches to a target card (HP and predicted DMG/ACC during attack confirm).
+      The actor and target remain side-by-side as a duel. Placed deployment
+      portraits are dimmed instead of marked with a red X. Banners use a
+      frameless horizontal portrait layout; deployment shows the selected unit
+      on the left and cursor occupant (or an enemy-forces scouting list) on the
+      right, with no turn-order label. _Files:
+      `battle/ui/UnitPanelWindow`, `ui/UnitPortrait`, `BattleState`,
+      `config/UiTuning.h`._
 - [ ] **Framed layout — M3 (native overlays)**: keep tile-anchored overlays
       (damage preview, floating text, VFX) aligned with the play field now that
       the world pass no longer shares the design canvas. _Files:
@@ -314,11 +353,33 @@ _All entries below are fixed and kept for history; add new ones at the top._
 - [ ] **Journal submenu**: "Quests" should open a tabbed panel (Active /
       Completed tabs for now) instead of one flat list, so more tabs can be
       added later (e.g. Bestiary, Party).
-- [x] **Deployment cycling (FFTA model)**: the portrait is driven only by
-      Q/E cycling (or by the held unit); hovering never changes it. Enter acts
-      on the portrait unit — unplaced → grab it in hand, placed → pick it back
-      up; the held unit follows the cursor with a pulsing ghost; Esc drops it
-      back to the roster pool; placing auto-selects the next unplaced unit.
+- [x] **Deployment cycling (FFTA model)**: the roster follows Q/E cycling (or
+      the held unit) **and** the deployed unit under the cursor — hovering one of
+      your own placed units moves the selection onto it and greys it;
+      moving off restores the last deployable selection. Enter acts on
+      the selected unit — unplaced → grab it in hand, placed → pick it back up;
+      locked/forced placements refuse with the invalid flash. Q/E visits placed
+      units too and jumps the cursor onto them, stopping at the first/last unit
+      (no wrap); while carrying a unit the cycle
+      only visits deployable entries. The held unit follows the cursor with a
+      pulsing ghost; Esc drops it back to the roster pool; placing auto-selects
+      the placed unit stays selected (no auto-advance, even on the last unit).
+- [ ] **Manual verify (deployment re-selection)**: place two units, then (a) Q/E
+      onto a placed unit — the cursor jumps to it and Enter picks it up;
+      (b) move the cursor away — the roster selection does not change;
+      (c) place the last roster unit — selection stays on it, no jump to the
+      first; (d) forced Aria on node 7 — she is in
+      the roster, grey as placed, Enter flashes red without moving her; (e) the
+      left carousel stays centred and the right rail's heading/briefing do not
+      move.
+- [ ] **Manual verify (party roster + briefing)**: with party sizes 1, 2, 3 and 6+,
+      confirm up to five entries (selected card + up to two previous/next),
+      clamping at the first/last unit (no wrap), the card in the centre slot
+      (not a pinned top card), placed units grey, the facing-choice unit not
+      greyed;
+      right rail shows the focused enemy's card above the speed-sorted list and
+      the briefing in its footer; short windows (2560×720) shrink the card
+      instead of clipping; combat rails are unchanged.
 - [x] **Exp-driven leveling + XP display**: `RosterUnit::exp` now drives
       levels on a linear curve (`expNeededForLevel`, 100 * level) instead of a
       flat +1/win; crossing the threshold levels up and grants +1 SP with
@@ -331,8 +392,9 @@ _All entries below are fixed and kept for history; add new ones at the top._
       cursor navigation and scrolls only when the cursor nears the viewport
       edge (see UX Backlog), replacing the earlier centre-on-active-unit follow
       request. A one-time glide frames the acting unit at each turn start.
-- [ ] **Battle camera — target framing**: on attack/skill confirm, center the
-      target unit; for AoE, center the midpoint of all target units.
+- [ ] **Battle camera — target framing verify**: on attack/skill confirm,
+      center the selected unit and follow Q/E cycling for AoE and global skills,
+      subject to bounds.
 - [ ] **Battle camera — cast vs effect**: cast animation centers the caster,
       effect animation centers the target(s); per-skill flag decides whether
       the effect animation repeats once per target (e.g. heal) or plays once on
@@ -348,30 +410,13 @@ _All entries below are fixed and kept for history; add new ones at the top._
       unit **stays on its moved tile** (move kept) with attack/skill/move still
       available; the facing preview is rolled back; max-move + attack → menu
       skips straight to the facing picker and Esc there ends the turn.
-- [ ] **Camera dead-zone verify (large map, node 7)**: in windowed and
-      borderless, during deployment and combat, the whole map must sit inside the
-      play field with no raised top row cut off — the vertical extent counts the
-      art above the tile anchors, and node 7's art is as tall as the play field at
-      its default zoom, so expect it framed **centred and still** with the top and
-      bottom rows 1–2px from the rails; only the horizontal axis overflows and
-      pans. Walking the cursor across the central tiles (inside the central 80%
-      dead zone — 10% margin per side) leaves the camera perfectly still. Past the
-      left/right dead-zone edge it pans by **exactly** the minimum needed: one tile
-      over the line moves it one tile's worth, a diagonal step corrects both axes,
-      a multi-tile jump corrects the whole gap and no more; it stops the instant
-      the cursor is back inside and never re-centres on its own. Small maps
-      (`1v1_test`, `boss_arena`) must be perfectly symmetric — an equal gap above
-      the tallest drawn tile and below the lowest — and never move at all. The
-      test must use the cursor tile's **walkable floor surface**: an elevated tile
-      (h2/h3/h4) renders its floor `height * halfTileHeight` above the grid
-      anchor, so a raised tile just above the dead zone must still pull the camera
-      up to it (a base-anchor-only test misses this). It never reveals space
-      outside the map; deployment behaves exactly like combat and its cursor never
-      leaves the play field (deployment used to have no camera driver at all);
-      the turn-start focus glide is gone — a new turn frames the acting unit only
-      if the dead zone requires it. Also confirm the world scale did **not**
-      jump at 1600×900 (tiles must be the same size per source texel as 720p,
-      not 1.5× bigger).
+- [ ] **Camera framing verify (large map, node 7)**: in windowed and borderless
+      modes, check deployment and combat at the map edges and on raised tiles.
+      Human combat retains horizontal dead-zone behavior for cursor navigation;
+      player and enemy walks follow the moving unit on both axes, clamped to
+      map bounds. Turn starts pan
+      smoothly to the active unit. Check small-map framing and confirm world
+      scale does not jump at 1600x900.
 - [ ] **Camera beat-return verify (node 7)**: after an enemy attacks — and after
       the player's own attack resolves — the camera must **ease back to the
       framing it was using before** that attack's cast/hit beat, not stay parked

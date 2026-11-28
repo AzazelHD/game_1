@@ -90,22 +90,35 @@ and the modular design.
 4. **Render passes**
    - World-layer effects (`CombatAnimationSystem::render`, `DebugRenderer::flush`)
      go through the **world/logical pass** with `beginLogicalPass()` /
-     `endLogicalPass()`. The world pass now renders into a **native-sized buffer**
-     set by `Renderer::setWorldBufferSize()` (the framed layout's play rect) and
-     is blitted 1:1, so culling and the backdrop must use the **camera viewport**
-     (`Camera::getViewportSize()`), never `GameConstants::VIEW_*`.
+     `endLogicalPass()`. The world pass renders into a **native-sized buffer**
+     set by `Renderer::setWorldBufferSize()` (the play rect: framed side-rail
+     layout during deployment, the whole window during combat). Culling and the
+     backdrop must use the **camera viewport** (`Camera::getViewportSize()`),
+     never `GameConstants::VIEW_*`.
    - Native UI / pixel-aligned overlays (e.g. `DamagePreview`) go through the
-     **native pass** with `toNativeRect` / `toNativePos` (the 1280×720 design →
-     window transform).
-   - The world pass ends with `endWorldPass()`; a full-window **backdrop** (the
-     map's sky, later parallax) is drawn natively between it and
-     `blitWorldBuffer()`, and content outside the design play field (the
-     permanent battle **rails** frame) draws in raw output pixels via
-     `beginNativeOverlay()` / `endNativeOverlay()`. Prefer `endLogicalPass()`
-     only when there is no backdrop to interleave. See `docs/design/FRAMED_LAYOUT.md`
-     and `docs/ARCHITECTURE.md` → "Render Pipeline".
+     **native pass** with `toNativeRect()` / `toNativePos()` (the 1280×720
+     design → window transform). The floating combat HUD (`UnitPanelWindow`)
+     is design-space UI: it renders through `UIManager` over the world, not as
+     a native rail.
+   - Use `endLogicalPass()` when the world pass can be finished and blitted
+     without interleaving a backdrop.
+   - When a full-window **backdrop** (the map's sky, later parallax) must be
+     drawn between world content and the UI, use this sequence:
+     1. `beginLogicalPass()`
+     2. Draw world content and world-layer effects.
+     3. `endWorldPass()` to finish the world pass without blitting the buffer.
+     4. Draw the backdrop natively.
+     5. `blitWorldBuffer()` to composite the world buffer over the backdrop.
+     6. During deployment only, draw the side rails and their native content
+        in raw output pixels via `beginNativeOverlay()` / `endNativeOverlay()`.
+        Full-window combat has `railW == 0` and draws no native rail overlay.
+   - Keep each draw operation in the coordinate space appropriate to its pass.
+     Do not draw world content in the native overlay or native UI in the world
+     pass.
    - Text must remain crisp: do not reintroduce linear-filter stretching of a
      low-res canvas.
+   - See `docs/design/FRAMED_LAYOUT.md` and `docs/ARCHITECTURE.md` →
+     "Render Pipeline".
 
 5. **Headless / cache contract**
    - `game/CMakeLists.txt` is the **only** place that lists game sources and
@@ -139,25 +152,68 @@ For detailed module responsibilities see `ARCHITECTURE.md`. Quick roles:
   (statuses, buffs/debuffs), `RecruitmentRules`, `UnitFactory`.
 - `battle/systems/` — deployment, combat animation queue, `CombatVfxLibrary`,
   `MovementCommitSystem`, `BattleParticipantsBuilder`,
-  `BattleCameraController` (the single battle camera authority: a central 80%
-  **camera dead zone** keyed on the cursor's height-adjusted walkable floor
-  surface — a minimum-displacement pan only when the surface leaves it,
-  per-axis gated so an axis the board fits on never pans, plus the cast/target
-  focus beats).
+  `BattleCameraController` (the single battle camera authority: dead-zone
+  tracking of the cursor's height-adjusted walkable floor, with vertical
+  cursor tracking during human combat, both-axis tracking for walking units,
+  and separate turn/cast/target focus beats; map bounds gate panning per axis).
 - `battle/ui/` — battle-specific windows (deployment, inspect, panel).
+  `UnitPanelWindow` owns the deployment party carousel + right-rail art
+  placeholder, and the full-window combat HUD (bottom-left actor card,
+  bottom-right target panel). `BattleState::syncUnitPanelWindow()` selects the
+  state; `BattleState::renderRails()` draws the deployment rail in native
+  coordinates, while `UnitPanelWindow::render()` draws the combat cards in
+  design space over the world.
+  - **Glossary.** A *card* is the full unit info block (sprite, name, level,
+    HP, MP, XP). An *index row* is the compact fixed-height form (sprite,
+    name, level, placed mark). Older docs call these banners.
+  - During deployment, the left rail is a **finite party carousel** (titled
+    "PARTY ROSTER"; includes forced units such as Aria on node 7). The selected
+    unit is a full card **in the centre slot**, with up to two previous and two
+    next units as compact rows. The window stops at the first/last unit (empty
+    slots, no wrap), so the card's position does not jump. Q/E stop at the ends
+    (`DeploymentSystem::cycleSelection`). Placed units stay in the carousel,
+    greyed with a check. The footer shows the Q/E and Enter hints.
+  - The deployment right rail ("UNIT") is a large placeholder showcase of the
+    selected party unit. Enemy hover does nothing for now; the enemy list and
+    briefing are not rendered. Turn order is hidden during deployment.
+  - During combat the layout is full-window (`BattleLayoutMode::Fullscreen`):
+    the battle map covers the whole window and the HUD floats over it. The
+    bottom-left compact card shows the acting unit. The bottom-right surface
+    shows the action/skill menu or — once the player has locked a target in
+    `AttackConfirm` — the target panel listing every unit caught by the AoE,
+    with the focused target's prediction and a `Q/E` hint. No target card
+    appears while `AttackTarget` is still choosing; an invalid/no-target cast
+    keeps the existing red error flash. The turn queue is not part of the
+    current floating HUD (a future constant overlay).
+  - During a walk/attack/skill (`BattleState::isActionPlaying()`) the HUD,
+    cursor, tile highlights and damage preview are hidden so the battlefield is
+    completely clear; world VFX and floating damage numbers remain. Battle
+    units carry the roster's exp (`Unit::setExp`, applied in `BattleSession`
+    with level and skills).
+  - Battle action and skill menus open as a compact **corner popup** in the
+    play field's bottom-right corner (`ButtonMenuWindow::DockStyle::Corner`):
+    a label column plus a separate right-aligned cost column. The popup is
+    modal, grows upward/leftward with its content, and closes when Move,
+    Attack or Skill is chosen. It shares the bottom-right corner with the
+    target panel; the two never appear at once.
+  - Index rows are flat, without portrait frames.
 - `ai/EnemyAI` — enemy movement + attack plan/act.
 - `config/BattleCatalog` — static battle definitions, per-map rules/events.
 - `config/GameConstants` — viewport / shared game constants.
 - `config/UiTuning` — designer-facing tuning knobs (camera dead zone, cursor
-  marker, rails); documented in `TUNING.md`.
+  marker, rails); documented in `docs/TUNING.md`. Add UI size/timing knobs
+  here rather than scattering new presentation literals through render code.
 - `data/` — `SettingsManager`, `UnitLoader`, `SkillLoader`, `SaveManager`
   (campaign saves, format v4), `QuestData`/`QuestLoader`, `ShopStock`,
   `TavernData`.
 - `events/BattleEventSystem` — trigger→action dispatcher
   (`OnTurnStart`, `OnUnitDeath`, `OnVictory`, …).
 - `renderer/BattleRenderer` + `BattleRendererContext` — read-only render
-  contract; `BattleLayout` — framed rails/play-rect/integer art-scale math;
-  `BattleWorldProjection` — shared tile→screen anchor math.
+  contract; `BattleLayout` — framed deployment / full-window combat play-rect
+  and integer art-scale math (`BattleLayoutMode`); `BattleWorldProjection` —
+  shared height-adjusted tile projection and screen anchors. Game rendering code consumes the engine
+  through public headers and must not duplicate engine rendering or camera
+  behavior.
 - `inventory/` — `Item`, `Inventory`, `Gear`, `EquipRules`, `GearCatalog`.
 - `systems/` — `RosterSystem` (recruitable + persistent equipped `ItemId`),
   `PartySystem` (active battle/world subset), `PartyContext` (campaign-lifetime
@@ -404,20 +460,54 @@ After any code change, before declaring done:
    that breaks the build is not "done".
 2. **Smoke run** (manually, when feasible):
    `Boot → Main Menu → World Map → Deployment → Combat → Attack → Victory
-→ Return`. This is still listed as TODO verification in `TODO.md`.
+→ Return`. This is still listed as TODO verification in `docs/TODO.md`.
 3. **Camera regression**: windowed + borderless, deployment + combat,
    cursor at all four map corners, clamping behavior.
 4. **Button menu verification**: marker positioning, width sizing,
    alignment across action/skill/system/inspect menus.
 5. **Render-pass spot-check** when touching `BattleState::render()` or any
-   code that draws via `BattleRenderer`: text stays crisp, coordinate
-   spaces match the pass (`logical` vs `native`).
-6. **Stale-save check**: if the change invalidates campaign saves (see
-   §9.1 "Save-file hygiene"), delete the old `user.dat` copies before
-   declaring done.
+   code that draws via `BattleRenderer`:
+   - Confirm world content and world-layer effects use the world pass.
+   - Confirm any backdrop is drawn between `endWorldPass()` and
+     `blitWorldBuffer()`.
+   - Confirm battle rails and other native overlays use the correct native
+     coordinate space.
+   - Check text crispness, clipping, and alignment between the world and UI.
+6. **Battle rail and panel verification** when changing `UnitPanelWindow`,
+   `BattleState::syncUnitPanelWindow()`, or `BattleState::renderRails()`:
+   - During deployment, verify the left rail is a finite carousel: the
+     selected unit's card sits in the centre slot with up to two previous and
+     two next units as compact rows. Stepping Q/E swaps the rows without moving
+     the card; at the ends the window stops (empty slots, no wrap), and forced
+     units (Aria on node 7) are included.
+   - Verify placed units stay in the carousel, greyed with a check, and that
+     the right rail shows the large selected-unit art placeholder. Hovering an
+     enemy does nothing for now (no enemy card/list/briefing on that rail).
+   - During combat, verify the layout is full-window: no side rails. Check the
+     bottom-left actor card, and the bottom-right target panel appears only
+     after the first Enter locks the target; no target card appears while
+     `AttackTarget` is still choosing. `Q/E` cycles the AoE list, prediction
+     follows the focus, and an invalid/no-target cast plays the red error
+     flash. Confirm prediction information does not leak into unrelated or
+     stale panel states.
+   - Verify that during a walk/attack/skill the HUD, cursor, tile highlights
+     and damage preview are all hidden while world VFX and floating damage
+     numbers remain visible.
+   - Verify the corner popup: full skill names plus a separate MP cost column
+     (never ellipsised), it stays inside the play field's bottom-right corner,
+     scrolls when long, and shares that corner with the target panel without
+     ever appearing at the same time. Tab still shows the highlighted skill's
+     description in the top battle text, and it clears when the skill menu
+     closes.
+   - Check that the floating cards and the corner popup remain aligned and
+     readable at supported window sizes and resolutions.
+7. **Stale-save check**: if the change invalidates campaign saves (see §9.1
+   "Save-file hygiene"), delete the old `user.dat` copies before declaring
+   done.
 
-If you cannot run the full smoke run in the current environment, say so
-explicitly in the PR/change description rather than claiming "done".
+If you cannot run the full smoke run or relevant manual checks in the current
+environment, say so explicitly in the PR/change description rather than
+claiming full verification.
 
 ### 9.1 Save-file hygiene (delete stale saves on important changes)
 
@@ -442,7 +532,7 @@ Rules of thumb:
 - The game writes `user.dat` (`kSaveFilePath`) in the **process working
   directory**, so it can exist in several places: `build/debug/game/Debug/`,
   `build/release/...`, and the repo root. Delete **every** copy.
-- One-liner: run `tools\clear_saves.bat` from `game_1` (recursively removes
+- One-liner: run `tools/clear_saves.bat` from `game_1` (recursively removes
   every `user.dat` under the repo). Raw equivalent:
   `Get-ChildItem -Path <workspaceRoot> -Recurse -Filter user.dat | Remove-Item`.
 - Only delete when a trigger above applies — the file holds the player's

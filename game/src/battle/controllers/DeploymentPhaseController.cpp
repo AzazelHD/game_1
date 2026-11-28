@@ -1,5 +1,7 @@
 #include "battle/controllers/DeploymentPhaseController.h"
 
+#include "battle/ui/UnitPanelWindow.h"
+
 #include "engine/renderer/Camera.h"
 #include "engine/input/Input.h"
 #include "engine/input/KeyCode.h"
@@ -54,6 +56,7 @@ void DeploymentPhaseController::initializeDeploymentPhase()
 
     syncDeploymentPreviewUnits();
     refreshDeploymentWindow();
+    buildCarouselData();
 }
 
 void DeploymentPhaseController::autoDeployForTutorial()
@@ -181,52 +184,142 @@ void DeploymentPhaseController::refreshDeploymentWindow()
 
 void DeploymentPhaseController::syncCursorToSelection()
 {
-    // Don't move cursor on selection change - cursor should stay where player placed it
+    BattleState::DeploymentContext ctx = m_owner.makeDeploymentContext();
+    if (m_deployment.hasGrabbedUnit())
+        return;
+
+    const DeploymentEntry *selected = m_deployment.selectedEntry();
+    if (!selected)
+        return;
+
+    // Only deployed units have a place to jump to; an unplaced selection leaves
+    // the cursor where the player left it.
+    if (const DeploymentEntry *placed = m_deployment.deployedEntryFor(selected->instanceId))
+        ctx.cursor.setPosition(placed->position);
 }
 
-void DeploymentPhaseController::setUnitPanelPreviewFromEntry(const DeploymentEntry *entry)
+void DeploymentPhaseController::buildCarouselData()
 {
-    BattleState::DeploymentContext ctx = m_owner.makeDeploymentContext();
-    if (!ctx.unitPanelWindow)
-        return;
-    if (!entry)
+    PartyContext &partyContext = PartyContext::instance();
+    partyContext.ensureInitialized();
+
+    m_carouselData.clear();
+    m_carouselData.reserve(m_deployment.partyEntries().size());
+    for (const DeploymentEntry &entry : m_deployment.partyEntries())
     {
-        ctx.unitPanelWindow->clearPreview();
-        return;
-    }
+        RosterCarouselEntry item;
+        const RosterUnit *rosterUnit = partyContext.roster().findById(entry.instanceId);
 
-    // A unit mid-way through the facing-choice step isn't fully deployed yet,
-    // so it must not show the "already placed" marker.
-    bool isPlaced = m_deployment.isUnitPlaced(entry->instanceId);
-    if (m_isChoosingFacing && entry->instanceId == m_facingChoiceInstanceId)
-        isPlaced = false;
+        if (rosterUnit)
+            item.name = rosterUnit->customName;
+        if (item.name.empty())
+            item.name = loadUnitDisplayName(entry.templatePath);
 
-    try
-    {
-        PartyContext &partyContext = PartyContext::instance();
-        partyContext.ensureInitialized();
-
-        const UnitData templateData = UnitLoader::load(entry->templatePath);
-        const RaceData &raceData = getRaceData(templateData.race);
-        const GenderData &genderData = getGenderData(templateData.gender);
-        Unit previewUnit(templateData, raceData, genderData, Vec2i{0, 0});
-        if (const RosterUnit *rosterUnit = partyContext.roster().findById(entry->instanceId))
+        const UnitData templateData = UnitLoader::load(entry.templatePath);
+        Unit previewUnit(templateData, getRaceData(templateData.race), getGenderData(templateData.gender),
+                         Vec2i{0, 0});
+        if (rosterUnit)
         {
             previewUnit.setResolvedEquipmentLoadout(
                 partyContext.roster().resolveLoadout(*rosterUnit, partyContext.gearCatalog()));
             previewUnit.growToLevel(rosterUnit->level);
             previewUnit.importRosterProgression(rosterUnit->skillPoints, rosterUnit->skills);
-            if (!rosterUnit->customName.empty())
-                previewUnit.setDisplayName(rosterUnit->customName);
+            previewUnit.setExp(rosterUnit->exp);
         }
-        const UnitData &data = previewUnit.getData();
-        ctx.unitPanelWindow->setPreview(data.name, previewUnit.getLevel(),
-                                        previewUnit.getMaxHp(), previewUnit.getMaxMp(), false, isPlaced);
+        item.level = previewUnit.getLevel();
+        item.hp = previewUnit.getCurrentHp();
+        item.maxHp = previewUnit.getMaxHp();
+        item.mp = previewUnit.getCurrentMp();
+        item.maxMp = previewUnit.getMaxMp();
+        item.exp = previewUnit.getExp();
+        item.expToNext = previewUnit.expToNextLevel();
+        m_carouselData.push_back(std::move(item));
     }
-    catch (...)
+}
+
+void DeploymentPhaseController::feedRosterCarousel()
+{
+    BattleState::DeploymentContext ctx = m_owner.makeDeploymentContext();
+    if (!ctx.unitPanelWindow)
+        return;
+
+    const std::vector<DeploymentEntry> &party = m_deployment.partyEntries();
+
+    std::vector<RosterCarouselEntry> entries;
+    entries.reserve(party.size());
+    for (std::size_t i = 0; i < party.size(); ++i)
     {
-        ctx.unitPanelWindow->setPreview("Unit " + std::to_string(entry->instanceId), 1, 1, 0, 0, isPlaced);
+        RosterCarouselEntry entry = i < m_carouselData.size() ? m_carouselData[i]
+                                                              : RosterCarouselEntry{};
+        bool placed = m_deployment.isUnitPlaced(party[i].instanceId);
+        // A unit mid-way through the facing-choice step isn't fully deployed yet,
+        // so its carousel sprite must not read as "already on the field".
+        if (m_isChoosingFacing && party[i].instanceId == m_facingChoiceInstanceId)
+            placed = false;
+        entry.placed = placed;
+        entries.push_back(std::move(entry));
     }
+
+    // The centre is whatever the old preview card showed: the facing-choice
+    // unit, the carried unit, or the selected roster entry.
+    int centerIndex = 0;
+    if (const DeploymentEntry *left = leftRailEntry())
+    {
+        for (std::size_t i = 0; i < party.size(); ++i)
+        {
+            if (party[i].instanceId == left->instanceId)
+            {
+                centerIndex = static_cast<int>(i);
+                break;
+            }
+        }
+    }
+
+    ctx.unitPanelWindow->setRoster(std::move(entries), centerIndex);
+}
+
+DeploymentBriefing DeploymentPhaseController::buildBriefing() const
+{
+    DeploymentBriefing briefing;
+    BattleState::DeploymentContext ctx = m_owner.makeDeploymentContext();
+    if (!ctx.battleDefinition)
+        return briefing;
+    const BattleDefinition &definition = *ctx.battleDefinition;
+
+    switch (definition.victoryRule.type)
+    {
+    case VictoryConditionType::KillAll:
+        briefing.victory.push_back("Defeat all enemies");
+        break;
+    case VictoryConditionType::KillBoss:
+        briefing.victory.push_back("Defeat the boss");
+        break;
+    case VictoryConditionType::SurviveTurns:
+        briefing.victory.push_back("Survive " + std::to_string(definition.victoryRule.turnsToSurvive) + " turns");
+        break;
+    }
+
+    switch (definition.defeatRule.type)
+    {
+    case DefeatConditionType::AllAlliesDead:
+        briefing.defeat.push_back("All allies fall");
+        break;
+    case DefeatConditionType::CriticalUnitDied:
+    {
+        bool named = false;
+        for (const DeploymentEntry &entry : m_deployment.deployed())
+        {
+            if (!entry.critical)
+                continue;
+            briefing.defeat.push_back(loadUnitDisplayName(entry.templatePath) + " falls");
+            named = true;
+        }
+        if (!named)
+            briefing.defeat.push_back("A key unit falls");
+        break;
+    }
+    }
+    return briefing;
 }
 
 void DeploymentPhaseController::startCombatPhase(bool enemyOpens)
@@ -311,8 +404,10 @@ void DeploymentPhaseController::startCombatPhase(bool enemyOpens)
     ctx.pendingTarget = nullptr;
     ctx.pendingActionLabel.clear();
     ctx.topBattleText.clear();
-    ctx.turnState = BattleState::TurnState::ProcessingTurn;
-    m_owner.processCurrentTurn();
+    // The first turn starts from BattleState::update() (TurnState::Idle) so the
+    // tutorial / OnBattleStart dialogs, which block that loop, appear before any
+    // unit acts instead of after an enemy has already moved.
+    ctx.turnState = BattleState::TurnState::Idle;
 
     ctx.eventSystem.emit(BattleTriggerType::OnBattleStart);
 }
@@ -362,7 +457,7 @@ void DeploymentPhaseController::update(float dt)
             }
         }
     }
-    else if (!ctx.uiManager.hasBlockingWindow() && !m_deployment.isSelectionLocked())
+    else if (!ctx.uiManager.hasBlockingWindow())
     {
         // The camera is not driven here: BattleState owns BattleCameraController,
         // whose free-control pass drives the battlefield camera's dead zone in
@@ -372,27 +467,31 @@ void DeploymentPhaseController::update(float dt)
         ctx.cursor.update(ctx.battleMap.cols(), ctx.battleMap.rows(), dt);
     }
 
-    Vec2i cursorPos = ctx.cursor.getPosition();
+    const Vec2i cursorPos = ctx.cursor.getPosition();
     ctx.hoveredUnit = previewUnitAt(cursorPos);
 
     refreshDeploymentWindow();
 
     if (ctx.unitPanelWindow)
     {
-        // FFTA model: the portrait is driven purely by roster cycling (Q/E)
-        // or by whatever is held in hand. Hovering the cursor never changes
-        // it, so cycling reads clearly even when the cursor sits on an
-        // already-placed unit. Use Details to inspect under-cursor units.
-        if (m_deployment.hasGrabbedUnit())
-            setUnitPanelPreviewFromEntry(m_deployment.grabbedEntry());
-        else
-            setUnitPanelPreviewFromEntry(m_deployment.selectedEntry());
+        // The left rail is the finite party roster: the selected unit as a card,
+        // its neighbours as compact rows.
+        feedRosterCarousel();
     }
 }
 
 Unit *DeploymentPhaseController::previewUnitAt(Vec2i pos) const
 {
     return unitAt(m_deploymentPreviewUnits, pos);
+}
+
+const DeploymentEntry *DeploymentPhaseController::leftRailEntry() const
+{
+    if (m_isChoosingFacing)
+        return m_deployment.deployedEntryFor(m_facingChoiceInstanceId);
+    if (m_deployment.hasGrabbedUnit())
+        return m_deployment.grabbedEntry();
+    return m_deployment.selectedEntry();
 }
 
 const Unit *DeploymentPhaseController::facingChoiceUnit() const
@@ -461,6 +560,7 @@ void DeploymentPhaseController::resetOnExit()
     m_deploymentWindow = nullptr;
     m_isChoosingFacing = false;
     m_facingChoiceInstanceId = -1;
+    m_carouselData.clear();
 }
 
 bool DeploymentPhaseController::handleUIEvent(const UIEvent &event)
@@ -510,17 +610,19 @@ bool DeploymentPhaseController::handleUIEvent(const UIEvent &event)
     switch (event.actionId)
     {
     case ActionId::CyclePrev:
-        m_deployment.cycleSelection(-1);
-        if (wasGrabbed)
-            syncDeploymentPreviewUnits();
-        refreshDeploymentWindow();
-        return true;
     case ActionId::CycleNext:
-        m_deployment.cycleSelection(1);
+    {
+        const int direction = event.actionId == ActionId::CycleNext ? 1 : -1;
+        // While carrying a unit the cycle only visits deployable (unplaced)
+        // entries; with empty hands it visits the whole roster, including units
+        // already on the field so they can be picked back up.
+        m_deployment.cycleSelection(direction, /*includePlaced=*/!wasGrabbed);
         if (wasGrabbed)
             syncDeploymentPreviewUnits();
+        syncCursorToSelection();
         refreshDeploymentWindow();
         return true;
+    }
     case ActionId::Accept:
     {
         const Vec2i cursorPos = ctx.cursor.getPosition();
@@ -528,14 +630,16 @@ bool DeploymentPhaseController::handleUIEvent(const UIEvent &event)
         if (wasGrabbed)
         {
             if (!m_deployment.isSpawnTile(cursorPos))
-                return true; // TODO: play "impossible action" sound
+            {
+                m_owner.flashInvalidTarget();
+                return true;
+            }
 
             if (m_deployment.isOccupied(cursorPos))
             {
-                // Future redesign idea: FFTA-style repositioning swaps the held
-                // unit with the occupant. Refused for now so a fresh deployment
-                // never silently bumps someone — flash red and make the player
-                // rearrange explicitly (pick the occupant back up first).
+                // Deliberately no implicit swap: a held unit never silently
+                // bumps a placed one. To move the occupant, select it (hover or
+                // Q/E) and press Accept to pick it up first.
                 m_owner.flashInvalidTarget();
                 return true;
             }
@@ -556,7 +660,6 @@ bool DeploymentPhaseController::handleUIEvent(const UIEvent &event)
                     m_facingChoiceInstanceId = placedInstanceId;
                     m_isChoosingFacing = true;
                 }
-                m_deployment.cycleSelection(1);
                 refreshDeploymentWindow();
             }
             return true;
@@ -566,12 +669,17 @@ bool DeploymentPhaseController::handleUIEvent(const UIEvent &event)
         if (!selected)
             return true;
 
-        // FFTA model: Enter always acts on the portrait-selected unit — a
-        // placed unit is picked back up into the hand, an unplaced one is
-        // grabbed ready for placement. The cursor's hover position doesn't
-        // drive this; use Details to inspect whatever is under the cursor.
+        // Enter acts on the portrait-selected unit. A deployed unit is picked
+        // back up into the hand (unless it is a locked/forced placement), an
+        // unplaced one is grabbed ready for placement.
         if (m_deployment.isUnitPlaced(selected->instanceId))
         {
+            const DeploymentEntry *placed = m_deployment.deployedEntryFor(selected->instanceId);
+            if (!placed || placed->locked)
+            {
+                m_owner.flashInvalidTarget();
+                return true;
+            }
             if (m_deployment.unplaceUnit(selected->instanceId) && m_deployment.grabUnit(selected->instanceId))
             {
                 syncDeploymentPreviewUnits();
@@ -615,16 +723,10 @@ bool DeploymentPhaseController::handleUIEvent(const UIEvent &event)
         if (!rosterUnit)
             return true;
 
-        try
-        {
-            auto *details = ctx.uiManager.push<UnitDetailWindow>(
-                WindowId::Equipment, *rosterUnit, partyContext.roster(),
-                partyContext.inventory(), partyContext.gearCatalog());
-            details->setFont(FontManager::instance().get(FontRole::Body));
-        }
-        catch (...)
-        {
-        }
+        auto *details = ctx.uiManager.push<UnitDetailWindow>(
+            WindowId::Equipment, *rosterUnit, partyContext.roster(),
+            partyContext.inventory(), partyContext.gearCatalog());
+        details->setFont(FontManager::instance().get(FontRole::Body));
         return true;
     }
     case ActionId::Back:
