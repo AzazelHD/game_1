@@ -223,8 +223,10 @@ For detailed module responsibilities see `ARCHITECTURE.md`. Quick roles:
   `UITheme`, `UIScale`, `UIUtils`, `UIWindow`, `UIKeyRepeat`, `UnitPortrait`,
   `ConfirmDialogs`, shared widgets.
 - `ui/windows/` — `ButtonMenuWindow`, `ConfirmWindow`, `DialogWindow`,
-  `InventoryWindow`, `PartyWindow`, `ShopWindow`, `SkillProgressionWindow`,
-  `UnitDetailWindow`.
+  `InventoryWindow`, `PartyWindow`, `ShopWindow`, `ListPanelWindow`,
+  `SkillProgressionWindow`, `UnitDetailWindow`. `ui/kit/` holds the shared
+  room theme/panel helpers. Town, tavern, shop, party and journal are
+  `RoomScene` subclasses in `scenes/rooms/` (full-screen, corner menu).
   `ButtonMenuWindow` supports `setScrollable(false)` (panel grows to fit every
   row, nothing scrolls) and `setWrappable(false)` (focus stops at the ends,
   instead of cycling to the other end); the world-map main menu uses

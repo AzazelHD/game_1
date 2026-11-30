@@ -520,6 +520,8 @@ private:
 
     Camera m_camera;
     Camera m_previousCamera;
+    Camera m_lastRenderedCamera;
+    bool m_hasRenderedCamera = false;
 
     // Where the BattleCameraController is steering the camera. Free = the dead
     // zone (the camera only pans the minimum needed when the cursor's walkable

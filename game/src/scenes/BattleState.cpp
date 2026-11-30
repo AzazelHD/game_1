@@ -154,6 +154,8 @@ void BattleState::onEnter()
     m_rewardDropCounts.clear();
     m_rewardLevelUps.clear();
     m_flowPhase = BattleFlowPhase::Deployment;
+    m_hasRenderedCamera = false;
+    m_battleCamera = BattleCameraController{};
     m_battleTutorialPending = true;
     m_battleEndPending = false;
     m_battleEndPendingWin = false;
@@ -556,9 +558,6 @@ BattleCameraController::Context BattleState::makeCameraContext()
     ctx.tileSize = Vec2f{static_cast<float>(m_mapData.tileWidth),
                          static_cast<float>(m_mapData.tileHeight)};
 
-    ctx.followVertical = m_flowPhase == BattleFlowPhase::Combat &&
-                         m_playerControlMode == PlayerControlMode::Human &&
-                         isHumanTurn();
     ctx.followTile = Vec2f{static_cast<float>(ctx.cursorTile.x), static_cast<float>(ctx.cursorTile.y)};
     ctx.followHeight = static_cast<float>(ctx.cursorTileHeight);
     ctx.followMovement = m_flowPhase == BattleFlowPhase::Combat &&
@@ -569,15 +568,10 @@ BattleCameraController::Context BattleState::makeCameraContext()
         ctx.followHeight = m_movementAnimation.getVisualHeight();
     }
 
-    const Unit *cameraActor = m_session.getCurrentUnit();
-    ctx.centerCursor = cameraActor && m_playerControlMode == PlayerControlMode::Human &&
-                       (m_humanTurnPhase == HumanTurnPhase::AttackConfirm ||
-                        (m_humanTurnPhase == HumanTurnPhase::AttackTarget &&
-                         ctx.cursorTile != cameraActor->getPosition() &&
-                         unitAt(m_session.getUnitPtrs(), ctx.cursorTile) != nullptr));
     const bool confirming = m_playerControlMode == PlayerControlMode::Human &&
                             m_humanTurnPhase == HumanTurnPhase::AttackConfirm &&
                             m_pendingResolution == PendingResolution::None;
+    ctx.centerCursor = confirming;
     if (confirming || (global && m_pendingResolution == PendingResolution::PlayerConfirmedAttack))
         ctx.centerOnIso = m_attackResolution.pendingAttack().focusedTargetCenter(
             m_battleMap, m_mapData.tileWidth, m_mapData.tileHeight);
@@ -924,6 +918,11 @@ void BattleState::handleInput()
 {
     const Input &input = Input::instance();
 
+    if (m_battleCamera.isBattleIntroActive() ||
+        (!m_request.tutorial && m_flowPhase == BattleFlowPhase::Combat &&
+         m_layout.mode == BattleLayoutMode::Framed))
+        return;
+
 #ifdef _DEBUG
     if (input.isKeyPressed(KeyCode::Pause, false))
     {
@@ -1228,10 +1227,12 @@ void BattleState::update(float dt)
     // Snapshot old state for precise camera rendering interpolation frames
     m_previousCamera = m_camera;
 
-    m_uiManager.update(dt);
-    m_movementAnimation.update(dt);
-    m_combatAnimations.update(dt);
-    m_floatingText.update(dt);
+    if (!m_battleCamera.isBattleIntroActive())
+    {
+        m_movementAnimation.update(dt);
+        m_combatAnimations.update(dt);
+        m_floatingText.update(dt);
+    }
 
     // Invalid-target flash decay. Kept here rather than in the confirm path so
     // it plays out even while the cursor is being moved again.
@@ -1240,9 +1241,18 @@ void BattleState::update(float dt)
 
     if (m_transition.isActive())
     {
+        m_uiManager.update(dt);
         m_transition.update(dt);
         return;
     }
+
+    if (m_battleCamera.isBattleIntroActive())
+    {
+        m_battleCamera.updateBattleIntro(dt, m_camera);
+        return;
+    }
+
+    m_uiManager.update(dt);
 
     // A won/lost battle only raises its overlay once the last damage number and
     // hit ring have finished. Runs before the overlay early-return so the flip
@@ -1879,15 +1889,17 @@ void BattleState::applyBattleLayout(const BattleLayout &layout)
     if (!m_renderer)
         return;
 
-    const bool modeChanged = layout.mode != m_layout.mode;
+    const BattleLayout previousLayout = m_layout;
+    const bool startingBattle = !m_request.tutorial &&
+                                m_flowPhase == BattleFlowPhase::Combat &&
+                                previousLayout.mode == BattleLayoutMode::Framed &&
+                                layout.mode == BattleLayoutMode::Fullscreen;
+    const Camera previousCamera = startingBattle && m_hasRenderedCamera
+                                      ? m_lastRenderedCamera : m_camera;
     m_layout = layout;
     m_scale = layout.artScale;
 
-    // Preserve the camera's world position across layout switches so the map
-    // stays where it is on screen when side rails appear/disappear
-    // (Framed deployment <-> Fullscreen combat). clampToBounds(Frame) would
-    // otherwise recenter a fitting map in the new viewport.
-    const Vec2f previousOffset = m_camera.getOffset();
+    const Vec2f previousOffset = previousCamera.getOffset();
 
     // World buffer + camera viewport both follow the play field; artScale is
     // the integer world zoom (device px per source texel).
@@ -1900,15 +1912,23 @@ void BattleState::applyBattleLayout(const BattleLayout &layout)
     applyWorldZoom();
     m_camera.clampToBounds(Camera::SmallMapFit::Frame);
 
-    // Restore the previous world offset; the viewport only grows when rails
-    // are removed, so this offset remains valid and the map does not jump.
-    m_camera.setOffset(previousOffset);
-
-    // Leaving deployment: cut straight to the cursor (the first acting unit)
-    // so the first combat frame is already framed and the camera does not
-    // visibly jump on the next update.
-    if (modeChanged)
-        m_battleCamera.frameCursor(m_camera, playSize, makeCameraContext());
+    if (startingBattle && previousLayout.output.x > 0 && previousLayout.output.y > 0 &&
+        layout.playRect.w > 0 && layout.playRect.h > 0)
+    {
+        preserveBattleLayoutView(m_camera, previousCamera, previousLayout, layout);
+        if (const Unit *first = m_session.getCurrentUnit())
+        {
+            const Vec2i tile = first->getPosition();
+            const int height = m_battleMap.isValid(tile.x, tile.y)
+                                   ? m_battleMap.at(tile.x, tile.y).height : 0;
+            m_battleCamera.startBattleIntro(
+                m_camera, playSize,
+                Vec2f{static_cast<float>(m_mapData.tileWidth), static_cast<float>(m_mapData.tileHeight)},
+                tile, height);
+        }
+    }
+    else
+        m_camera.setOffset(previousOffset);
 
     // Fold the change into the render-interpolation snapshot so the resize
     // doesn't lerp across the old framing for one frame.
@@ -2466,6 +2486,8 @@ void BattleState::render(float alpha)
         applyBattleLayout(computeBattleLayout(outputSize.x, outputSize.y, desiredLayoutMode));
 
     const Camera renderCam = buildInterpolatedCamera(alpha);
+    m_lastRenderedCamera = renderCam;
+    m_hasRenderedCamera = true;
 
     m_renderer->beginLogicalPass();
     renderSceneAndOverlays(renderCam);
@@ -2487,7 +2509,17 @@ void BattleState::render(float alpha)
         renderTopBattleText();
         renderNativeEffects();
     }
-    renderUIStack();
+    if (!m_battleCamera.isBattleIntroActive())
+        renderUIStack();
+    else if (m_battleCamera.isBattleIntroBannerVisible())
+    {
+        if (const Font *font = FontManager::instance().get(FontRole::Title))
+            m_renderer->renderTextInRect(font, "Battle!",
+                                         Rectf{0.0f, GameConstants::VIEW_H * 0.3f,
+                                               GameConstants::VIEW_W, 80.0f},
+                                         UITheme::SelectedText, HorizontalAlign::Center,
+                                         VerticalAlign::Middle, false, false, false);
+    }
 
     if (m_showDefeatOverlay)
         renderEndOverlay(false);

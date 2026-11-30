@@ -4,6 +4,7 @@
 #include "ui/UIWindow.h"
 #include "ui/ActionId.h"
 #include "ui/WindowId.h"
+#include "ui/kit/RoomTheme.h"
 #include "engine/math/Vec2.h"
 #include "engine/ui/Button.h"
 #include "engine/ui/FocusGroup.h"
@@ -103,6 +104,8 @@ public:
         m_useCustomPanelPos = false;
         m_anchorBottomRight = false;
     }
+    // Re-skins the Corner style with a room palette (default: UITheme).
+    void setPalette(const RoomPalette *palette) { m_palette = palette; }
     void clearPanelPosition()
     {
         m_useCustomPanelPos = false;
@@ -170,6 +173,7 @@ private:
     bool m_useCustomPanelPos = false;
     bool m_anchorBottomRight = false;
     Vec2f m_bottomRightMargin{16.0f, 16.0f};
+    const RoomPalette *m_palette = nullptr;
     Rectf m_dock{0.0f, 0.0f, 0.0f, 0.0f};
     bool m_docked = false;
     DockStyle m_dockStyle = DockStyle::Rail;

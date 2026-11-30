@@ -1,12 +1,13 @@
 #pragma once
 
+#include <memory>
+
 #include "engine/effects/ScreenTransition.h"
 #include "engine/math/Vec2.h"
 #include "engine/scene/Scene.h"
 #include "engine/statemachine/StateMachine.h"
-#include "data/TavernData.h"
+#include "scenes/rooms/RoomText.h"
 #include "ui/UIManager.h"
-#include "ui/windows/ShopWindow.h"
 #include "world/WorldGraph.h"
 
 #include <string>
@@ -74,31 +75,16 @@ private:
     void playNodeEvent(int index);
     void requestBattleAtNode(int nodeId);
     void completeQuestObjectives(int nodeId, bool victorious);
-    void openTownHub();
-    void leaveTownHub();
-    void openTownTalk();
-    void openShopWindow();
-    void openShopList(ShopWindow::Mode mode);
-    void openTavernHub();
-    void handleShopEvent(const UIEvent &event);
-    void handleTavernEvent(const UIEvent &event);
-    void openTavernQuestBoard();
-    void showTavernQuestDetail(int index);
-    void openTavernRecruitList();
-    void refreshTavernQuestBoard();
-    void refreshTavernRecruitList();
-    void openTavernTalk();
-    void performRecruit(std::size_t candidateIndex);
     void processUIEvents();
     void showNodeInfo(int nodeId);
     void openSaveList();
     void refreshSaveList();
     void closeSaveList();
     void refreshWorldMapMenuItems();
+    void openRoom(std::unique_ptr<Scene> room);
+    void openJournalRoom();
+    RoomText::NodeLabelFn nodeLabelFn() const;
 
-    void openJournal();
-    void closeJournal();
-    void showQuestDetail(int questIndex);
 
     void startBattle(PendingBattle battle);
 
@@ -113,8 +99,6 @@ private:
     world::WorldGraph m_graph;
     std::unordered_map<int, Vec2i> m_nodeGridPos;
     std::unordered_map<int, NodeMeta> m_nodeMeta;
-    std::vector<int> m_partyEntryInstanceIds;
-    int m_activePartyDetailInstanceId = -1;
 
     int m_playerNodeId = 4;
     int m_hoveredNodeId = -1;
@@ -146,28 +130,7 @@ private:
     ButtonMenuWindow *m_nodeEventWindow = nullptr;
 
     ButtonMenuWindow *m_worldMapMenu = nullptr;
-    ButtonMenuWindow *m_townHubMenu = nullptr;
     ButtonMenuWindow *m_saveListWindow = nullptr;
-    ButtonMenuWindow *m_journalWindow = nullptr;
-    ButtonMenuWindow *m_shopHubMenu = nullptr;
-    ShopWindow *m_shopWindow = nullptr;
-    ButtonMenuWindow *m_tavernHub = nullptr;
-    ButtonMenuWindow *m_tavernBoardWindow = nullptr;
-    ButtonMenuWindow *m_tavernRecruitWindow = nullptr;
     std::vector<int> m_saveListSlotIndexes;
-    std::vector<int> m_journalQuestIndexes; // indices into QuestLog::all()
     int m_pendingDeleteSlotIndex = -1;
-    int m_pendingShopIndex = -1;  // row index for the in-flight shop confirm
-    bool m_pendingShopBuy = false; // true=buy, false=sell
-
-    std::vector<std::string> m_tavernQuestIds;      // ids of available tavern quests (in list order)
-    std::vector<std::size_t> m_tavernCandidateIndexes; // candidate index per recruit-list row
-    std::vector<TavernCandidate> m_tavernCandidates;
-    std::vector<TavernLine> m_tavernLore;
-    bool m_tavernDataLoaded = false;
-    std::size_t m_pendingRecruitIndex = 0;
-    // Quest awaiting its accept confirmation (TavernQuestDetail → TavernQuestAccept).
-    std::string m_pendingQuestId;
-    std::vector<TavernLine> m_townTalk;
-    bool m_townTalkLoaded = false;
 };

@@ -14,11 +14,11 @@ namespace battleworld { struct AnchorContext; }
 //
 // BattleState owns the Camera and supplies a Context snapshot every frame; this
 // controller only decides WHERE the camera looks and HOW it gets there. Map
-// bounds and which axes can pan at all come from the Camera itself
-// (Camera::getPanAxes), so there is a single source of truth for both.
+// bounds and which axes can pan at all come from the Camera itself. Pan
+// eligibility uses the unpadded map, matching SmallMapFit::Frame.
 //
-//   Free            - cursor dead-zone panning, with optional vertical tracking
-//                     during human turns. Walking units are followed on both axes.
+//   Free            - cursor dead-zone panning. Walking units are followed
+//                     on both axes where the map is larger than the viewport.
 //
 //                     The test uses the tile's FLOOR SURFACE, not its grid
 //                     anchor: height layers are Y offsets, so an elevated
@@ -36,9 +36,10 @@ namespace battleworld { struct AnchorContext; }
 // each target during playback.
 //
 // Dialogue beats glide to the speaker. Free-mode dead-zone tracking restores
-// pre-beat framing; vertical tracking resumes following its subject instead.
+// pre-beat framing.
 //
-// An axis the map does not overflow is never panned (the Camera pins it).
+// An axis the unpadded map does not overflow stays framed, except while a
+// turn-focus pan eases back to its framed position after a viewport change.
 //
 // update() returns true when the frame used a hard snap, so BattleState can
 // neutralise its between-frame render interpolation for a clean cut.
@@ -68,7 +69,6 @@ public:
         bool quickCenter = false;
         int casterHeight = 0;
         int focusHeight = 0;
-        bool followVertical = false;
         bool followMovement = false;
         Vec2f followTile{0.0f, 0.0f};
         float followHeight = 0.0f;
@@ -83,6 +83,10 @@ public:
     // fade-in, so the battle opens on the cursor rather than the map origin.
     void frameCursor(Camera &camera, Vec2f viewSize, const Context &ctx);
     void startTurnFocus(Vec2i tile, int height, bool cancelOnCursorChange = true);
+    void startBattleIntro(Camera &camera, Vec2f viewSize, Vec2f tileSize, Vec2i tile, int height);
+    void updateBattleIntro(float dt, Camera &camera);
+    bool isBattleIntroActive() const;
+    bool isBattleIntroBannerVisible() const;
 #ifdef _DEBUG
     void renderDebug(Renderer &renderer, const battleworld::AnchorContext &ctx,
                      std::optional<Vec2i> actor, std::optional<Vec2i> target) const;
@@ -102,4 +106,15 @@ private:
     int m_turnFocusHeight = 0;
     bool m_cancelTurnFocusOnCursorChange = true;
     std::optional<Vec2f> m_lastMovementIso;
+    std::optional<Vec2f> m_selectionTarget;
+    Vec2f m_selectionStart{0.0f, 0.0f};
+    float m_selectionElapsed = 0.0f;
+    bool m_battleIntroActive = false;
+    float m_battleIntroElapsed = 0.0f;
+    float m_battleIntroPanStart = 0.0f;
+    float m_battleIntroScale = 1.0f;
+    Vec2f m_battleIntroViewport{0.0f, 0.0f};
+    Vec2f m_battleIntroIso{0.0f, 0.0f};
+    Vec2f m_battleIntroStart{0.0f, 0.0f};
+    Vec2f m_battleIntroTarget{0.0f, 0.0f};
 };

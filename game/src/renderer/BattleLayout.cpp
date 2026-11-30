@@ -1,6 +1,7 @@
 #include "renderer/BattleLayout.h"
 
 #include "config/UiTuning.h"
+#include "engine/renderer/Camera.h"
 
 #include <algorithm>
 #include <cmath>
@@ -47,6 +48,21 @@ BattleLayout computeBattleLayout(int outW, int outH, BattleLayoutMode mode)
     layout.railW = rail;
     layout.playRect = Recti{rail, 0, outW - 2 * rail, outH};
     return layout;
+}
+
+void preserveBattleLayoutView(Camera &camera, const Camera &previous,
+                              const BattleLayout &oldLayout, const BattleLayout &newLayout)
+{
+    const float newBlitScale = std::min(static_cast<float>(newLayout.output.x) / newLayout.playRect.w,
+                                        static_cast<float>(newLayout.output.y) / newLayout.playRect.h);
+    const Vec2f oldCentre{oldLayout.output.x * 0.5f, oldLayout.output.y * 0.5f};
+    const Vec2f newOrigin{
+        (newLayout.output.x - newLayout.playRect.w * newBlitScale) * 0.5f,
+        (newLayout.output.y - newLayout.playRect.h * newBlitScale) * 0.5f};
+    const float oldScale = previous.getZoom() * previous.getRenderScale();
+    const float newScale = camera.getZoom() * camera.getRenderScale();
+    const Vec2f worldCentre = previous.getOffset() + previous.getViewportSize() * (0.5f / oldScale);
+    camera.setOffset(worldCentre - (oldCentre - newOrigin) * (1.0f / (newScale * newBlitScale)));
 }
 
 Rectf rightRailInDesignSpace(const BattleLayout &layout, float designW, float designH)

@@ -17,7 +17,7 @@ The game owns all domain logic:
 1. `BootState`
 2. `MainMenuState` (Continue / New Game / Load Game / Options / Quit)
 3. `IntroState` (New Game only: narrator script, then tutorial duel via `BattleState`)
-4. `WorldMapState` (node graph, town hub, quest journal, node events)
+4. `WorldMapState` (node graph, node events) → room scenes (`TownRoom`, `TavernRoom`, `ShopRoom`, `PartyRoom`, `JournalRoom`)
 5. `BattleState`
 6. `ResultState` (or return to world map depending on outcome flow)
 
@@ -29,7 +29,8 @@ The game owns all domain logic:
 - `MainMenuState`: top-level navigation, Continue/Load, and settings entry.
 - `IntroState`: data-driven narrator shots (`assets/intro/script.json`) leading into the tutorial duel.
 - `BattleLoader`: builds a battle from a `BattleRequest`.
-- `WorldMapState`: node graph cursor/movement, battle launch requests, town hub (shop/tavern/talk), and FFTA-style node event chooser.
+- `WorldMapState`: node graph cursor/movement, battle launch requests, FFTA-style node event chooser, and pushing room scenes (town arrival, Party/Quests menu entries, J key).
+- `scenes/rooms/`: `RoomScene` base (themed backdrop, corner menu, dialog/confirm overlays, fade out + pop) and the rooms built on it; `RoomText` shares quest/unit text builders.
 - `BattleState`: orchestration shell for deployment/combat/render/event integration.
 - `ResultState`: outcome display and transition onward.
 
@@ -60,22 +61,22 @@ The game owns all domain logic:
   must stay inside, with a minimum-displacement pan the moment it crosses an
   edge, per-axis gated so an axis the board fits on never pans; a map whose
   *drawn* extent (including the art raised tiles reach above their anchors)
-  fits the play field is framed centred and never moved
+  fits the play field is framed centred during normal camera operation
   (`Camera::SmallMapFit::Frame` + `Camera::setMapBoundsTopExtra`), plus the
   cast/target focus beats, which are excursions that **restore the pre-beat
   tactical framing when they end** (they centre on a unit, and the cursor
   usually still sits inside that parked position's dead zone — so without the
   restore the view would stay stuck on the beat's subject); driven from both
   deployment and combat by `BattleState::updateCamera()`). Turns start
-  with an eased pan to the active unit. During human combat, horizontal cursor
-  tracking keeps the dead zone while vertical tracking follows the cursor.
+  with an eased pan to the active unit. Cursor targeting uses the dead zone on
+  both axes, including while hovering over a unit.
   During a player or enemy walk, the camera follows the interpolated unit on
   both axes and eases toward its height-adjusted position. Confirmation frames
   the selected target, including when cycling through an AoE or global skill.
   Ordinary player action playback frames the height-adjusted caster/target
   midpoint. Global skill playback centers each target in turn and waits until
-  the camera settles before showing that target's effect. Bounds may prevent
-  exact centering.
+  the camera settles before showing that target's effect. Fitting axes stay
+  fixed rather than centering on individual targets, and do not delay playback.
   Debug builds toggle camera markers with P: white viewport center, cyan actor,
   red target, and yellow actor-target line and midpoint.
 - `ui/`: battle-specific windows (deployment, inspect, panel).
@@ -99,7 +100,9 @@ The game owns all domain logic:
   `worldScale / artScale` into the battle camera's zoom, so tiles keep a
   constant size relative to the window at resolutions between integer art-scale
   steps. Rebuilt on resize and when the deployment→combat phase flips by
-  `BattleState`.
+  `BattleState`. On deployment completion the layout handoff preserves the
+  last rendered map position; an opening banner accompanies the camera pan to
+  the first queued unit before dialogue and turns resume.
 - `BattleWorldProjection`: shared height-adjusted isometric tile positions for
   camera framing, and tile-to-screen anchors for world VFX and floating damage
   text.
@@ -108,10 +111,10 @@ The game owns all domain logic:
   dead-zone fractions per axis, cursor marker headroom, ease/glide times,
   map-edge margin, marker size, rail sizing, and floating combat card sizes.
   See `TUNING.md` for the full "where do I change X" map.
-- Camera pan range has one source of truth: `Camera::getPanAxes()` (engine)
-  reports the axes the padded map overflows; `BattleCameraController` and
-  `Camera::clampToBounds` both use it, so the controller keeps no fit maths of
-  its own. The dead-zone footprint is the floor diamond lifted by tile height,
+- Camera pan eligibility uses `Camera::getPanAxes()` on a copy with zero margin,
+  matching `Camera::clampToBounds(Frame)`: sprite padding alone does not make
+  an otherwise fitting map pan. Overflowing axes retain padded bounds. The
+  dead-zone footprint is the floor diamond lifted by tile height,
   padded by the marker headroom above and the tile-art overhang below so the top
   and bottom gaps match.
 
@@ -138,7 +141,8 @@ The game owns all domain logic:
 
 - `UIManager`: single stack owner for windows and input/render blocking behavior.
 - shared widgets/helpers: cursor, damage preview, floating text, theme, scaling, key repeat, unit portrait, confirm dialogs.
-- `ui/windows/`: `ButtonMenuWindow`, `ConfirmWindow`, `DialogWindow`, `InventoryWindow`, `PartyWindow`, `ShopWindow`, `SkillProgressionWindow`, `UnitDetailWindow`.
+- `ui/windows/`: `ButtonMenuWindow`, `ConfirmWindow`, `DialogWindow`, `InventoryWindow`, `PartyWindow`, `ShopWindow` (category tabs), `ListPanelWindow`, `SkillProgressionWindow`, `UnitDetailWindow`.
+- `ui/kit/`: `RoomTheme` (navy/warm palettes), `PanelKit` (frame/header/tabs/scrollbar helpers), `RoomBackdrop` (gradient + title banner).
 
 ### `settings/`
 

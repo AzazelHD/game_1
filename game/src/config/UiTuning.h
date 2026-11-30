@@ -38,13 +38,18 @@ namespace Tuning
         // Smaller = snappier, larger = floatier.
         constexpr float kEaseTau = 0.15f;
 
+        // Duration of the ease-in/ease-out pan to a selected target.
+        constexpr float kTargetSelectionPanSeconds = 0.3f;
+        constexpr float kBattleIntroPauseSeconds = 0.2f;
+        constexpr float kBattleIntroPanSeconds = 1.0f;
+
         // Follow time of scripted glides (cast / dialogue), seconds.
         constexpr float kGlideSeconds = 0.2f;
 
         // Screen pixels of slack kept around the map so unit sprites at the edges
-        // are not clipped. Also decides whether an axis is pannable at all.
+        // are not clipped when the map is larger than the viewport.
         // Vertical needs far more than horizontal (sprites stand tall above
-        // their tile); a small X keeps compact maps from panning sideways.
+        // their tile).
         constexpr float kMapEdgeMarginX = 48.0f;
         constexpr float kMapEdgeMarginY = 112.0f;
     }

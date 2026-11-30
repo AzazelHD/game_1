@@ -3,6 +3,8 @@
 #include "engine/math/Rect.h"
 #include "engine/math/Vec2.h"
 
+class Camera;
+
 // Battle layout modes:
 //   - Framed     — permanent side rails with a crisp play field between them
 //                  (deployment; see docs/design/FRAMED_LAYOUT.md).
@@ -40,6 +42,9 @@ struct BattleLayout
 // to fold in.
 BattleLayout computeBattleLayout(int outW, int outH,
                                  BattleLayoutMode mode = BattleLayoutMode::Framed);
+
+void preserveBattleLayoutView(Camera &camera, const Camera &previous,
+                              const BattleLayout &oldLayout, const BattleLayout &newLayout);
 
 // The play field expressed in the letterboxed design canvas (designW x designH)
 // that UI windows draw in, clamped to the canvas. UI anchored to this rect

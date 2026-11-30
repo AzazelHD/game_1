@@ -22,6 +22,7 @@ set(GAME_SOURCES
     src/inventory/Inventory.cpp
     src/inventory/EquipRules.cpp
     src/inventory/GearCatalog.cpp
+    src/inventory/GearCategory.cpp
     src/battle/combat/TurnQueue.cpp
     src/battle/combat/CombatSystem.cpp
     src/battle/combat/SkillEffects.cpp
@@ -85,12 +86,22 @@ set(GAME_SOURCES
     src/ui/UnitPortrait.cpp
     src/ui/FloatingTextSystem.cpp
     src/ui/UIKeyRepeat.cpp
+    src/ui/kit/PanelKit.cpp
+    src/ui/kit/RoomBackdrop.cpp
     
     src/ui/windows/ButtonMenuWindow.cpp
     src/ui/windows/ConfirmWindow.cpp
     src/ui/windows/DialogWindow.cpp
     src/ui/windows/InventoryWindow.cpp
     src/ui/windows/ShopWindow.cpp
+    src/ui/windows/ListPanelWindow.cpp
+    src/scenes/rooms/RoomScene.cpp
+    src/scenes/rooms/RoomText.cpp
+    src/scenes/rooms/TavernRoom.cpp
+    src/scenes/rooms/ShopRoom.cpp
+    src/scenes/rooms/TownRoom.cpp
+    src/scenes/rooms/PartyRoom.cpp
+    src/scenes/rooms/JournalRoom.cpp
     src/ui/windows/PartyWindow.cpp
     src/ui/windows/SkillProgressionWindow.cpp
     src/ui/windows/UnitDetailWindow.cpp
@@ -195,12 +206,24 @@ set(GAME_SOURCES
     src/ui/ActionId.h
     src/ui/WindowId.h
     src/ui/UIKeyRepeat.h
+    src/ui/kit/RoomTheme.h
+    src/ui/kit/PanelKit.h
+    src/ui/kit/RoomBackdrop.h
+    src/inventory/GearCategory.h
     
     src/ui/windows/ButtonMenuWindow.h
     src/ui/windows/ConfirmWindow.h
     src/ui/windows/DialogWindow.h
     src/ui/windows/InventoryWindow.h
     src/ui/windows/ShopWindow.h
+    src/ui/windows/ListPanelWindow.h
+    src/scenes/rooms/RoomScene.h
+    src/scenes/rooms/RoomText.h
+    src/scenes/rooms/TavernRoom.h
+    src/scenes/rooms/ShopRoom.h
+    src/scenes/rooms/TownRoom.h
+    src/scenes/rooms/PartyRoom.h
+    src/scenes/rooms/JournalRoom.h
     src/ui/windows/PartyWindow.h
     src/ui/windows/SkillProgressionWindow.h
     src/ui/windows/UnitDetailWindow.h
@@ -235,9 +258,13 @@ if(BUILD_TESTING)
     add_executable(game_tests
         tests/GameTests.cpp
         src/ui/UIKeyRepeat.cpp
+        src/ui/UIScale.cpp
+        src/ui/UnitPortrait.cpp
+        src/ui/windows/UnitDetailWindow.cpp
         src/systems/QuestLog.cpp
         src/data/QuestLoader.cpp
         src/battle/systems/BattleCameraController.cpp
+        src/renderer/BattleLayout.cpp
         src/renderer/BattleWorldProjection.cpp
         src/battle/combat/PendingAttackController.cpp
         src/battle/map/AttackRange.cpp
@@ -248,11 +275,17 @@ if(BUILD_TESTING)
         src/battle/unit/SkillProgression.cpp
         src/battle/unit/RecruitmentRules.cpp
         src/inventory/EquipRules.cpp
+        src/inventory/GearCatalog.cpp
+        src/inventory/Inventory.cpp
+        src/inventory/Item.cpp
+        src/inventory/GearCategory.cpp
         src/data/SkillLoader.cpp
+        src/data/UnitLoader.cpp
         src/systems/AudioManager.cpp
+        src/systems/RosterSystem.cpp
     )
     target_include_directories(game_tests PRIVATE src ../engine/include)
-    target_link_libraries(game_tests PRIVATE TRPG::engine SDL3::SDL3 SDL3_mixer::SDL3_mixer)
+    target_link_libraries(game_tests PRIVATE TRPG::engine SDL3::SDL3 SDL3_mixer::SDL3_mixer SDL3_ttf::SDL3_ttf)
     if(WIN32)
         add_custom_command(TARGET game_tests POST_BUILD
             COMMAND ${CMAKE_COMMAND} -E copy_if_different

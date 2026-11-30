@@ -362,7 +362,7 @@ void ButtonMenuWindow::render(Renderer *renderer) const
         float maxTextW = 0.0f;
         for (const Item &item : m_items)
         {
-            labels.push_back(id() == WindowId::WorldMapJournal ? item.label : clipLabel(item.label));
+            labels.push_back(clipLabel(item.label));
             maxTextW = std::max(maxTextW, renderer->measureText(m_font, labels.back()).x);
         }
         menuW = std::max(kMinMenuW * ui, maxTextW + 2.0f * markerSpace + 2.0f * pad + deleteGutter);
@@ -547,12 +547,20 @@ void ButtonMenuWindow::renderCorner(Renderer *renderer, float ui, float itemH) c
     const float costColumnW = costW > 0.0f ? costW + 10.0f * ui : 0.0f;
     const float textW = std::max(0.0f, rowW - 18.0f * ui - costColumnW);
 
+    const Color cPanel = m_palette ? m_palette->panel : UITheme::Panel;
+    const Color cAccent = m_palette ? m_palette->accent : UITheme::Gold;
+    const Color cBorder = m_palette ? m_palette->border : UITheme::Border;
+    const Color cSelBg = m_palette ? m_palette->selectedBg : UITheme::SelectedBG;
+    const Color cSelText = m_palette ? m_palette->selectedText : UITheme::SelectedText;
+    const Color cText = m_palette ? m_palette->text : UITheme::Text;
+    const Color cHint = m_palette ? m_palette->textDim : kHintColor;
+
     renderer->setBlendMode(Renderer::BlendMode::Blend);
-    renderer->setDrawColor(UITheme::Panel);
+    renderer->setDrawColor(cPanel);
     renderer->fillRect(Rectf{panelX, panelY, panelW, panelH});
-    renderer->setDrawColor(UITheme::Gold);
+    renderer->setDrawColor(cAccent);
     renderer->fillRect(Rectf{panelX, panelY, panelW, 2.0f});
-    renderer->setDrawColor(UITheme::Border);
+    renderer->setDrawColor(cBorder);
     renderer->drawRect(Rectf{panelX, panelY, panelW, panelH});
 
     const int start = std::clamp(m_scroll, 0, std::max(0, count - shown));
@@ -564,15 +572,15 @@ void ButtonMenuWindow::renderCorner(Renderer *renderer, float ui, float itemH) c
 
         if (selected)
         {
-            renderer->setDrawColor(UITheme::SelectedBG);
+            renderer->setDrawColor(cSelBg);
             renderer->fillRect(Rectf{rowX, y, rowW, rowH});
-            renderer->setDrawColor(UITheme::Gold);
+            renderer->setDrawColor(cAccent);
             renderer->fillRect(Rectf{rowX, y, 2.0f, rowH});
         }
 
         const Color color = !item.enabled ? Color{130, 130, 130, 255}
-                            : selected    ? UITheme::SelectedText
-                                          : UITheme::Text;
+                            : selected    ? cSelText
+                                          : cText;
 
         if (selected)
         {
@@ -594,7 +602,7 @@ void ButtonMenuWindow::renderCorner(Renderer *renderer, float ui, float itemH) c
             renderer->renderText(m_font, item.cost.c_str(),
                                  Vec2f{rowX + rowW - costSize.x - 4.0f * ui,
                                        y + (rowH - costSize.y) * 0.5f},
-                                 selected ? UITheme::SelectedText : kHintColor,
+                                 selected ? cSelText : cHint,
                                  false, false, false);
         }
 
@@ -608,7 +616,7 @@ void ButtonMenuWindow::renderCorner(Renderer *renderer, float ui, float itemH) c
                              panelW - 2.0f * pad, hintH};
         const Vec2f hintPos = renderer->alignInRect(hintRect, hintSize,
                                                     HorizontalAlign::Right, VerticalAlign::Middle);
-        renderer->renderText(m_font, m_hintLine.c_str(), hintPos, kHintColor,
+        renderer->renderText(m_font, m_hintLine.c_str(), hintPos, cHint,
                              false, false, false);
     }
 }

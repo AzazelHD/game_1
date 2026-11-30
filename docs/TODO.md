@@ -33,12 +33,17 @@
 
 _Open verification items come first; fixed entries below are kept for history._
 
+- [ ] Revisit skill camera choreography after in-game testing: compare
+      full two-axis focus for selected caster/target animations against stable
+      small-map framing, and check multi-target effects and map-edge visibility.
 - [ ] Manual QA: check turn pans and player/enemy walk tracking on both axes
       at map edges and height changes, the Debug P camera markers, and AoE and
       Super Unit all-enemy previews when cycling targets, including distant
       targets, sequential flame/damage playback, global
       confirmation cancellation and the all-units targeting mode. Verify the
-      deployment-to-combat transition has no flash and units visibly walk.
+      deployment-to-combat transition starts from the last displayed view and
+      pans under the Battle! banner, including fitting maps and opening dialogue;
+      check for flashes and confirm units visibly walk.
 - [ ] Manual QA: check free-cursor portraits, hold navigation and wrap at the
       inventory/shop ends, recruit inspection, quest journal, and battle camera
       targeting and midpoint framing on small and large maps. Shop Q/E category
@@ -47,6 +52,8 @@ _Open verification items come first; fixed entries below are kept for history._
       the hovered unit's HP should appear immediately, disappear on empty tiles,
       and switch to the locked target prediction after Enter. Check Back and
       AoE/global target cycling still work.
+- [ ] Manual QA: inspect injured and status-affected units during battle; confirm
+      their HP, MP, stats, equipment and statuses match their current state.
 - [ ] Add sound assets and connect semantic UI/battle/music cues to
       `AudioManager`; no effects or music are assigned yet.
 
@@ -78,7 +85,7 @@ _Open verification items come first; fixed entries below are kept for history._
 - [x] FFTA-style node event chooser (`WorldMapState::collectNodeEvents/presentNodeEvents/playNodeEvent`): on arrival every active quest whose objective targets the node becomes an event (VictoryAtNode → the node's battle; ReachNode → flavor dialog), plus a generic "Battle" when a battle node has no quest. One event auto-plays (battle confirm/dialog), multiple open a `WorldMapNodeEvents` ButtonMenuWindow
 - [ ] Manual verify in-game: buy "Scout the Eastern Reach" at the tavern → reach node 0 → quest dialog plays; add a second victory quest sharing node 6 → arriving at 6 shows a chooser listing both quest battles + generic battle excluded when quests exist
 - [x] Quest board "buy" flow: selecting a quest opens a detail window (client / description / objective / cost / reward) before the accept confirmation; accepting a quest with `cost > 0` spends gold (not-enough-gold is refused)
-- [x] Town hub order + talk: Tavern, Shop, Talk, Quit — Talk plays `assets/town/talk.json` town gossip
+- [x] Rooms UI redesign (see `ROOMS_UI_PLAN.md`): town/tavern/shop/party/journal are full-screen rooms; Town menu: Tavern, Shop, Party, Journal, Talk, Leave Town. Talk plays `assets/town/talk.json` town gossip
 - [x] Quests (journal) reachable from the initial world-map Back menu (`refreshWorldMapMenuItems` now used at open — previously "Quests" was missing there and only appeared after some flows)
 
 ## UX Backlog (from manual QA)

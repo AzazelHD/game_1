@@ -73,6 +73,10 @@ The engine export target is `TRPG::engine` (static library), consumed via
 | `engine/assets/HotReloadBus`       | `HotReloadBus`, `HotReloadEvent{,Type}`, `DispatchResult`                                                                                                                                                               | Thread-safe pub/sub. `subscribe/unsubscribe/publish/clear`. Handlers may safely re-enter.                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                                |
 | `engine/effects/ScreenTransition`  | `ScreenTransition`, `ScreenTransitions::FadeIn/FadeOut`                                                                                                                                                                 | `start(Config)`, `update(dt)`, `render(renderer, viewW, viewH)`, `reset`, `isActive`, `progress`. `Config { transition, duration, color, easing, onComplete }`.                                                                                                                                                                                                                                                                                                                                                                                                                                                                          |
 
+Camera margin migration: `setMapBoundsMargin` takes `Vec2f` screen pixels and
+`getMapBoundsMargin` returns `Vec2f`. Use `Vec2f{p, p}` for the former scalar
+margin `p`; horizontal and vertical margins can be configured independently.
+
 ## 3. Isometric projection formula (Tiled)
 
 Standard 2:1 isometric. The engine already provides this as

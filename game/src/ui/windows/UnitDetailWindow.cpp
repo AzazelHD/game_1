@@ -97,9 +97,7 @@ UnitDetailWindow::UnitDetailWindow(WindowId id, const Unit &unit, const GearCata
       m_exp(unit.getExp())
 {
     const UnitData &data = unit.getData();
-    const RaceData &raceData = getRaceData(unit.getRace());
-    const GenderData &genderData = getGenderData(unit.getGender());
-    m_unit = std::make_unique<Unit>(data, raceData, genderData, unit.getPosition());
+    m_unit = std::make_unique<Unit>(unit);
     m_unit->bindEquipmentLoadout(m_loadout.get());
     m_className = (data.className.empty() || data.className == "Unknown") ? toString(data.baseClass) : data.className;
 

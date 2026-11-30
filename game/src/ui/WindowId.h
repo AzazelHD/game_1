@@ -21,7 +21,6 @@ enum class WindowId
     SaveListDeleteConfirm,
 
     // Party
-    PartyMenu,
     PartyInspect,
     PartyDetail,
     PartySkills,
@@ -37,28 +36,18 @@ enum class WindowId
     // World map
     WorldMap,
     WorldMapEncounterConfirm,
-    WorldMapJournal,
     WorldMapNodeEvents,
     WorldMapNodeInfo,
-    WorldMapNodeMenu,
     WorldMapQuestComplete,
 
-    // Town — shop
-    Shop,
+    // Rooms (full-screen town/party/journal scenes)
+    RoomMenu,
+    RoomMessage,
+    RoomList,
+    RoomConfirm,
+    RoomInspect,
+
+    // Shop
     ShopBuy,
     ShopSell,
-    ShopConfirm,
-
-    // Town — tavern
-    Tavern,
-    TavernQuestBoard,
-    TavernQuestAccept,
-    TavernQuestDetail,
-    TavernRecruitList,
-    TavernRecruitConfirm,
-    TavernRecruitInspect,
-    TavernTalk,
-
-    // Town — hub talk
-    TownTalk,
 };

@@ -7,6 +7,44 @@ commit date. Use `git show <hash>` for details of committed entries.
 
 ---
 
+## Unreleased — battle inspection
+
+- Inspecting a battle unit now shows its actual HP, MP, stats and statuses
+  without applying its race and gender bonuses a second time.
+
+## Unreleased — deployment camera
+
+- Starting combat preserves the last displayed deployment view as the rails
+  disappear. After a 0.2-second pause, a Battle! banner accompanies a
+  one-second pan to the first queued unit, followed by a 0.2-second settled
+  pause. Turns and dialogue input wait until the opening finishes. Resizing
+  during the opening updates the camera's destination to the new viewport.
+
+## Unreleased — target-selection camera
+
+- Target-selection pans ease in and out, and redirect from the current position
+  when cycling again. Walking and skill playback retain their existing timing.
+
+## Unreleased — battle camera stability
+
+- Maps that fit on an axis stay framed on that axis even during target focus
+  and movement; global-skill playback does not wait for impossible centering.
+- Cursor movement and target hovering use the dead zone on both axes. Explicit
+  target confirmation and action playback retain their focus behavior.
+
+## Unreleased — rooms UI
+
+- Town, Tavern, Shop, Party (Barracks) and Journal are full-screen `RoomScene`
+  scenes pushed over `WorldMapState`: gradient backdrop, room title, and a
+  compact bottom-right corner menu so future art stays visible.
+- Dense tasks open as big centered windows: `ListPanelWindow` (quest board,
+  recruits, journal, roster) and a restyled `ShopWindow` with Q/E category tabs.
+- Shared UI kit under `ui/kit/` (`RoomTheme`, `PanelKit`, `RoomBackdrop`);
+  Tavern/Party/Journal use the navy theme, Shop the warm one.
+- `GearCategory` helpers drive shop tabs (unit-tested).
+- Removed the old world-map town hub, tavern, shop and journal windows from
+  `WorldMapState` and their unused `WindowId` entries.
+
 ## Unreleased — movement and target camera
 
 - The camera follows player and enemy walking animations on both axes, easing
