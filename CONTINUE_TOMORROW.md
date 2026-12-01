@@ -18,7 +18,7 @@ and assets as authoritative over older aspirational plans.
   campaign checkpoint plus progression/loadout work in progress.
 - Branch `checkpoint-major-3-enemy-skills` is based on `6d290c2`; commit
   `ca369ef` contains the first partial enemy-skills implementation and
-  `97894c0` includes later in-progress reliability and integration work. Inspect
+  `a5d4fd2` includes later in-progress reliability and integration work. Inspect
   `git status` and `git log` first for subsequent work.
 - The engine repository is separate and has its own uncommitted audit work;
   do not stage, overwrite, or revert it as part of game checkpoints.
@@ -175,10 +175,10 @@ behavior as work progresses.
 
 ## Verification and safety
 
-Latest full Debug and isolated installed-engine Release builds and CTest runs
-passed 4/4 tests each, including mixed area heal/buff playback, dead-target
-skipping, and per-target death events. The AddressSanitizer test suite also
-passed 4/4; its build emitted
+Full Debug and isolated installed-engine Release builds and CTest runs
+passed 5/5 tests each through checkpoint `7636085`, including mixed area
+heal/buff playback, dead-target skipping, and per-target death events. The
+AddressSanitizer suite also passed 5/5 at that checkpoint; its build emitted
 the expected MSVC incremental-link warning. The integration test exercises
 overflowing battle gold through disk save/reload and exactly-once claiming.
 An intermittent use-after-free in the headless test fixture was reproduced
@@ -187,6 +187,8 @@ The fixture now removes only blocking windows; 20 sanitizer repetitions and
 30 Debug repetitions of the integration test passed after this correction.
 These tests do not establish that the unfinished milestone is complete.
 No manual campaign, progression, or enemy-skill playthrough was performed.
+After `a5d4fd2`, only the Debug test target and the focused game and battle
+integration tests were rerun; Release, ASan and visual checks were not repeated.
 
 The ordinary game Release preset previously used stale shared installed engine
 headers. Do not overwrite the shared install to conceal that problem. This
