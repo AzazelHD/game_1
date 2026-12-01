@@ -316,6 +316,9 @@ void AttackResolutionController::applyOffensiveOutcome(const PendingHitResult &e
                  entry.target->getName().c_str(), entry.result.damage);
     }
 
+    if (entry.target->isDead())
+        return;
+
     // Offensive skill carrying a rider debuff/buff (e.g. drain): apply the stat
     // mod on a landed hit. Status-based riders go through applyStatusRiders.
     if (skill && !skill->statKey.empty() &&

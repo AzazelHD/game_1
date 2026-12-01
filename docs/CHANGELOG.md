@@ -25,7 +25,8 @@ commit date. Use `git show <hash>` for details of committed entries.
   selected only when its net benefit to allies exceeds healing opponents.
 - Basic attacks, offensive skills, healing and pure buffs compare reachable
   destinations and area centers. Expected damage and capped healing use HP
-  units; each useful buff or pure debuff has a provisional value of one HP.
+  units; useful buffs and debuffs have a provisional value of one HP.
+  Offensive riders are adjusted for their chance to land.
   Multi-target support subtracts hostile benefit. Plans retain action and skill
   identity, and revalidate before execution; an invalid skill falls back to a
   legal basic attack or ends the turn. Combined healing and beneficial buff
@@ -33,7 +34,8 @@ commit date. Use `git show <hash>` for details of committed entries.
   offensive/supportive effects remain unsupported.
 - Pure debuff skills no longer deal unintended damage during shared combat
   resolution. Targets that die during playback are skipped, and each target
-  killed by a multi-target attack emits one death event.
+  killed by a multi-target attack emits one death event; lethal damage does not
+  apply subsequent status or stat riders.
 - Weighted movement range uses least-cost search; an automated regression
   checks the reported cost against a matching movement-commit route.
   Movement commit rejects occupied or unaffordable destinations and charges

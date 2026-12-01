@@ -94,8 +94,10 @@ end-to-end behavior. In particular:
    Manually check the camera and VFX.
 2. The planner compares basic attacks, offensive skills, healing and pure buffs
    across reachable destinations and centers. The provisional scoring values
-   each useful buff/debuff at one HP and compares capped healing with expected
-   damage. Live tests cover basic attacks, move-to-heal, prioritizing a heal,
+   each useful buff/debuff or damage-skill rider at one HP, adjusting
+   offensive riders for hit and rider chance, and compares capped healing
+   with expected damage.
+   Live tests cover basic attacks, move-to-heal, prioritizing a heal,
    area healing, and preserving a chosen global buff over a competing heal.
    Planned action and skill identity are revalidated before playback. Extend
    and verify unsupported mixed effects and edge cases without changing RNG state.

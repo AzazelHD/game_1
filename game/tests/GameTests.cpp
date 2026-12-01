@@ -1556,6 +1556,22 @@ namespace
         std::vector<Unit *> units{&enemy, &target};
         require(EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, skills, basic) == nullptr,
                 "enemy spent MP for overkill when basic attack has equal expected outcome");
+        target.setCurrentHp(target.getMaxHp());
+        SkillData statusAttack = basic;
+        statusAttack.id = jolt.id;
+        statusAttack.isBasicAttack = false;
+        statusAttack.statuses = {{.type = StatusType::Stun, .turns = 2, .chance = 100}};
+        const std::unordered_map<std::string, SkillData> riderSkills{{statusAttack.id, statusAttack}};
+        require(EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, riderSkills, basic),
+                "enemy ignored a useful status rider on otherwise equivalent damage");
+        target.applyStatus(StatusType::Stun, 2, 0);
+        require(!EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, riderSkills, basic),
+                "enemy spent an action for an ineffective status rider");
+        statusAttack.statuses = {{.type = StatusType::Sleep, .turns = 2, .chance = 100}};
+        const std::unordered_map<std::string, SkillData> sleepSkills{{statusAttack.id, statusAttack}};
+        target.applyStatus(StatusType::Sleep, 2, 0);
+        require(EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, sleepSkills, basic),
+                "enemy ignored sleep reapplied after a damaging hit wakes the target");
     }
 
     void testEnemyMovesOnlyFarEnoughToCast()
@@ -2217,6 +2233,33 @@ namespace
         require(player->getCurrentHp() == beforeHp && !player->isDead(),
                 "pure debuff dealt damage");
         menu.attackResolution.processNextResult();
+
+        {
+            auto &testSkills = const_cast<std::unordered_map<std::string, SkillData> &>(ctx.skillDB);
+            SkillData &jolt = testSkills.at("thunder_jolt");
+            const SkillData originalJolt = jolt;
+            struct RestoreSkill
+            {
+                SkillData &skill;
+                const SkillData original;
+                ~RestoreSkill() { skill = original; }
+            } restore{jolt, originalJolt};
+            jolt.neverMiss = true;
+            jolt.basePower = 10000;
+            jolt.statuses = {{.type = StatusType::Stun, .turns = 2, .chance = 100}};
+            ctx.session.init({UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{0, 0}, .team = 2},
+                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0}, .team = 0}});
+            actor = ctx.session.getUnitPtrs()[0];
+            player = ctx.session.getUnitPtrs()[1];
+            ctx.pendingActor = actor;
+            menu.attackResolution.pendingSkillId() = jolt.id;
+            menu.attackResolution.prepare(actor, player->getPosition(), player, &jolt, false);
+            menu.attackResolution.beginResolution(actor, &jolt, true);
+            for (int i = 0; i < 10 && ctx.pendingResolution != BattleState::PendingResolution::None; ++i)
+                menu.attackResolution.processNextResult();
+            require(player->isDead() && !player->hasStatus(StatusType::Stun),
+                    "lethal damage applied a status rider to the defeated target");
+        }
 
         ctx.session.init({UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{0, 0}, .team = 2},
                           UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0}, .team = 0}});

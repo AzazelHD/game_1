@@ -47,7 +47,32 @@ namespace
                                   ? std::min(result.damage, defender.getMaxHp() - defender.getCurrentHp())
                                   : std::min(result.damage, defender.getCurrentHp());
         const std::int64_t damage = static_cast<std::int64_t>(effective) * static_cast<int>(result.hitChance);
-        return result.absorbed ? -damage : damage;
+        std::int64_t score = result.absorbed ? -damage : damage;
+        if (!result.absorbed && result.damage >= defender.getCurrentHp())
+            return score;
+        const int hitChance = static_cast<int>(result.hitChance);
+        if (!skill.statKey.empty() && skill.buffTurns > 0 &&
+            (skill_effects::hasEffect(skill, SkillEffectType::Buff) ||
+             skill_effects::hasEffect(skill, SkillEffectType::Debuff)))
+        {
+            const int current = defender.activeStatMod(skill_effects::statKindFromKey(skill.statKey));
+            if (skill.statAmount < 0 && current > skill.statAmount)
+                score += hitChance;
+            else if (skill.statAmount > 0 && current < skill.statAmount)
+                score -= hitChance;
+        }
+        for (const StatusEffectApply &status : skill.statuses)
+        {
+            const StatusInfo &info = statusInfo(status.type);
+            if (status.turns <= 0 ||
+                (status.turns <= defender.statusTurns(status.type) &&
+                 !(info.breaksOnDamage && result.damage > 0) &&
+                 !(info.stacks && status.damagePerTick > 0)))
+                continue;
+            const auto value = static_cast<std::int64_t>(hitChance) * std::clamp(status.chance, 0, 100) / 100;
+            score += info.harmful ? value : -value;
+        }
+        return score;
     }
 
     std::int64_t offensiveSkillScore(const Unit &caster, const Unit &target, const SkillData &skill,
