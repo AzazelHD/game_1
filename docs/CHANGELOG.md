@@ -7,25 +7,77 @@ commit date. Use `git show <hash>` for details of committed entries.
 
 ---
 
+## Unreleased — enemy skills work in progress
+
+- Enemy targeting rejects units no longer present, considers currently legal
+  skill targets, caps expected damage at remaining HP and uses stable tile
+  tie-breaking. When its preferred target cannot be attacked, an enemy can
+  select another target already in basic-attack range. Enemies can move to
+  cast, aim area damage at an empty center to avoid friendly fire, and heal
+  an injured ally or use a useful single-target buff when no immediate
+  attack is available. They can also use KO-only skills and useful
+  single-target debuffs. Those paths have headless battle playback tests.
+  Area and global pure debuffs are evaluated against friendly-fire and
+  existing statuses, with headless battle playback tests. Other support
+  skills and full tactical planning remain unfinished.
+- Immediate area healing considers net healing at every legal center and
+  uses stable target and center tie-breaking. Global all-unit healing is
+  selected only when its net benefit to allies exceeds healing opponents.
+- Basic attacks, offensive skills, healing and pure buffs compare reachable
+  destinations and area centers. Expected damage and capped healing use HP
+  units; each useful buff or pure debuff has a provisional value of one HP.
+  Multi-target support subtracts hostile benefit. Plans retain action and skill
+  identity, and revalidate before execution; an invalid skill falls back to a
+  legal basic attack or ends the turn. Combined healing and beneficial buff
+  effects are scored together, including area and all-unit casts; other mixed
+  offensive/supportive effects remain unsupported.
+- Pure debuff skills no longer deal unintended damage during shared combat
+  resolution. Targets that die during playback are skipped, and each target
+  killed by a multi-target attack emits one death event.
+- Weighted movement range uses least-cost search; an automated regression
+  checks the reported cost against a matching movement-commit route.
+  Movement commit rejects occupied or unaffordable destinations and charges
+  the actual path cost; a battle-walk test covers the animation and callback.
+- Battle initialization reserves stable storage for all initial units;
+  reinforcements are rejected and logged rather than invalidating pointers
+  when that storage is full.
+
 ## Unreleased — progression work in progress
 
 - Saved skill builds are validated before applying campaign state, and
   reimporting a battle loadout removes unequipped skills while preserving
   template-innate skills.
+- Saved class, promotion, unit level, experience, skill levels and points reject
+  invalid or truncated numeric values; a save/load test constructs battle
+  units from their templates.
 - The skill window shows descriptions, active-slot usage and innate status,
   and scrolls the selected row into view. Interactive verification remains open.
+- Battle XP no longer discards surplus on reaching the level cap. Experience
+  and skill-point capacity are checked using shared quest/battle progression;
+  battle XP that cannot fit is saved for later instead of overflowing.
+- Battle event state resets when a battle is initialized, and victory events
+  run before the victory reward calculation.
 
 ## Unreleased — campaign reliability work in progress
 
 - Campaign loads stage and validate state before applying it, including world
-  node, party, equipment, inventory and quest data.
+  node, party, equipment, inventory and quest data. Saved gold, world nodes and
+  party IDs reject fractional, negative and out-of-range values.
 - Shop purchases no longer spend gold when inventory insertion fails. Rewards
   that cannot be delivered are saved as pending and retried after selling or
   returning to the world map.
+- Shop sales reject gold overflow without removing the item. Battle gold that
+  cannot fit is deferred, saved and claimed when capacity is available.
 - Save files are replaced from a verified temporary file; failed saves or
   deletions preserve the in-memory queue, and corrupt queues block writes.
 - Automated campaign-loop and save failure regressions run in isolated
   directories. Interactive and power-loss verification remain open.
+- Quest XP immediately levels party members and grants skill points unless
+  earlier XP for that member is pending, in which case it joins the queue.
+  Otherwise quest completion is left unapplied and reports an error if its gold,
+  experience or skill-point reward cannot fit.
+- Battle XP for a participant whose roster entry is missing is retained in
+  the pending queue rather than silently discarded.
 
 ## Unreleased — battle inspection
 

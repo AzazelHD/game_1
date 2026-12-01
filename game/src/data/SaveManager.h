@@ -193,18 +193,51 @@ namespace
         return true;
     }
 
-    BaseClass baseClassFromInt(int v)
+    bool readNonnegativeInt(const nlohmann::json &value, int &out)
     {
-        return (v >= 0 && v < static_cast<int>(BaseClass::Duelist) + 1)
-                   ? static_cast<BaseClass>(v)
-                   : BaseClass::Soldier;
+        if (!value.is_number_integer() ||
+            (!value.is_number_unsigned() && value.get<std::int64_t>() < 0))
+            return false;
+        const auto numeric = value.get<std::uint64_t>();
+        if (numeric > static_cast<std::uint64_t>(std::numeric_limits<int>::max()))
+            return false;
+        out = static_cast<int>(numeric);
+        return true;
     }
 
-    PromotionClass promotionFromInt(int v)
+    bool readCampaignNumbers(const nlohmann::json &j, CampaignSave &out)
     {
-        return (v >= 0 && v < static_cast<int>(PromotionClass::Fencer) + 1)
-                   ? static_cast<PromotionClass>(v)
-                   : PromotionClass::None;
+        if ((j.contains("worldNodeId") && !readNonnegativeInt(j.at("worldNodeId"), out.worldNodeId)) ||
+            (j.contains("gold") && !readNonnegativeInt(j.at("gold"), out.gold)))
+            return false;
+        if (j.contains("party"))
+        {
+            const auto &party = j.at("party");
+            if (!party.is_array())
+                return false;
+            for (const auto &value : party)
+            {
+                int id = 0;
+                if (!readNonnegativeInt(value, id))
+                    return false;
+                out.partyMemberIds.push_back(id);
+            }
+        }
+        return true;
+    }
+
+    template <typename T>
+    bool readEnum(const nlohmann::json &value, T last, T &out)
+    {
+        if (!value.is_number_integer())
+            return false;
+        if (!value.is_number_unsigned() && value.get<std::int64_t>() < 0)
+            return false;
+        const auto numeric = value.get<std::uint64_t>();
+        if (numeric > static_cast<std::uint64_t>(last))
+            return false;
+        out = static_cast<T>(numeric);
+        return true;
     }
 
     // M4 progression persistence. learned = { skillId: level }, equipped =
@@ -242,7 +275,10 @@ namespace
     bool rosterSkillsFromJson(const nlohmann::json &entry, RosterUnit &u)
     {
         if (entry.contains("baseClass"))
-            u.baseClass = baseClassFromInt(entry.at("baseClass").get<int>());
+        {
+            if (!readEnum(entry.at("baseClass"), BaseClass::Duelist, u.baseClass))
+                return false;
+        }
         else
         {
             try
@@ -270,7 +306,12 @@ namespace
         if (s.contains("learned") && s.at("learned").is_object())
         {
             for (auto it = s.at("learned").begin(); it != s.at("learned").end(); ++it)
-                learned[it.key()] = it.value().get<int>();
+            {
+                int level = 0;
+                if (!readNonnegativeInt(it.value(), level) || level == 0)
+                    return false;
+                learned[it.key()] = level;
+            }
         }
 
         auto readSet = [](const nlohmann::json &arr, std::unordered_set<std::string> &set)
@@ -294,8 +335,11 @@ namespace
                 return false;
         }
 
-        const BaseClass classFromSave = s.contains("baseClass") ? baseClassFromInt(s.at("baseClass").get<int>()) : u.baseClass;
-        const PromotionClass promoFromSave = s.contains("promotion") ? promotionFromInt(s.at("promotion").get<int>()) : PromotionClass::None;
+        BaseClass classFromSave = u.baseClass;
+        PromotionClass promoFromSave = PromotionClass::None;
+        if ((s.contains("baseClass") && !readEnum(s.at("baseClass"), BaseClass::Duelist, classFromSave)) ||
+            (s.contains("promotion") && !readEnum(s.at("promotion"), PromotionClass::Fencer, promoFromSave)))
+            return false;
         u.skills.restore(classFromSave, promoFromSave, learned, active, passive, reaction);
         u.baseClass = classFromSave;
         return u.skills.isValid();
@@ -309,25 +353,28 @@ namespace
 
         out = CampaignSave{};
         out.formatVersion = j.value("formatVersion", 1);
-        out.worldNodeId = j.value("worldNodeId", 4);
         out.label = j.value("label", std::string());
-        out.gold = j.value("gold", 0);
+        if (!readCampaignNumbers(j, out))
+            return false;
         out.controlsTutorialShown = j.value("controlsTutorialShown", true);
         out.battleControlsTutorialShown = j.value("battleControlsTutorialShown", true);
 
         for (const nlohmann::json &entry : j.at("roster"))
         {
             RosterUnit u;
-            u.instanceId = entry.value("instanceId", -1);
+            if (!entry.contains("instanceId") || !readNonnegativeInt(entry.at("instanceId"), u.instanceId))
+                return false;
             u.templatePath = entry.value("templatePath", std::string());
             u.customName = entry.value("customName", std::string());
             u.recruited = entry.value("recruited", true);
-            u.exp = entry.value("exp", 0);
-            u.level = entry.value("level", 1);
+            if ((entry.contains("exp") && !readNonnegativeInt(entry.at("exp"), u.exp)) ||
+                (entry.contains("level") && !readNonnegativeInt(entry.at("level"), u.level)) || u.level == 0)
+                return false;
             if (u.instanceId < 0 || u.instanceId == std::numeric_limits<int>::max() || u.templatePath.empty())
                 return false;
 
-            u.skillPoints = entry.value("skillPoints", 0);
+            if (entry.contains("skillPoints") && !readNonnegativeInt(entry.at("skillPoints"), u.skillPoints))
+                return false;
             if (!rosterSkillsFromJson(entry, u))
                 return false;
 
@@ -352,7 +399,6 @@ namespace
             out.roster.push_back(std::move(u));
         }
 
-        out.partyMemberIds = j.value("party", std::vector<int>{});
         if (j.contains("inventory"))
             out.inventoryJson = j.at("inventory");
         if (j.contains("questLog"))
@@ -376,22 +422,25 @@ namespace
 
         out = CampaignSave{};
         out.formatVersion = j.value("formatVersion", 1);
-        out.worldNodeId = j.value("worldNodeId", 4);
         out.label = j.value("label", std::string());
-        out.gold = j.value("gold", 0);
+        if (!readCampaignNumbers(j, out))
+            return false;
 
         for (const nlohmann::json &entry : j.at("roster"))
         {
             RosterUnit u;
-            u.instanceId = entry.value("instanceId", -1);
+            if (!entry.contains("instanceId") || !readNonnegativeInt(entry.at("instanceId"), u.instanceId))
+                return false;
             u.templatePath = entry.value("templatePath", std::string());
             u.customName = entry.value("customName", std::string());
             u.recruited = entry.value("recruited", true);
-            u.exp = entry.value("exp", 0);
-            u.level = entry.value("level", 1);
+            if ((entry.contains("exp") && !readNonnegativeInt(entry.at("exp"), u.exp)) ||
+                (entry.contains("level") && !readNonnegativeInt(entry.at("level"), u.level)) || u.level == 0)
+                return false;
             if (u.instanceId < 0 || u.instanceId == std::numeric_limits<int>::max() || u.templatePath.empty())
                 return false;
-            u.skillPoints = entry.value("skillPoints", 0);
+            if (entry.contains("skillPoints") && !readNonnegativeInt(entry.at("skillPoints"), u.skillPoints))
+                return false;
             if (!rosterSkillsFromJson(entry, u))
                 return false;
             if (entry.contains("equippedGearSlots"))
@@ -410,7 +459,6 @@ namespace
             }
             out.roster.push_back(std::move(u));
         }
-        out.partyMemberIds = j.value("party", std::vector<int>{});
         if (j.contains("inventory"))
             out.inventoryJson = j.at("inventory");
         if (j.contains("questLog"))

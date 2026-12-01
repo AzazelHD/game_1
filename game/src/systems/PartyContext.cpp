@@ -1,16 +1,53 @@
 #include "systems/PartyContext.h"
 
 #include "data/SaveManager.h"
+#include "battle/unit/UnitProgression.h"
 #include "engine/core/Log.h"
 #include "inventory/Gear.h"
 #include "inventory/GearCatalog.h"
 #include "world/DefaultWorld.h"
 
-#include <unordered_set>
+#include <algorithm>
+#include <cstdint>
 #include <limits>
+#include <unordered_set>
 
 namespace
 {
+    enum class ExperienceResult
+    {
+        Applied,
+        Invalid,
+        PointsFull,
+        ExperienceFull
+    };
+
+    ExperienceResult applyExperience(RosterUnit &unit, std::int64_t amount)
+    {
+        const int maxLevel = unit.skills.getPromotion() == PromotionClass::None ? 40 : 50;
+        if (amount <= 0 || unit.level < 1 || unit.level > maxLevel || unit.exp < 0 || unit.skillPoints < 0)
+            return ExperienceResult::Invalid;
+        if (amount > std::numeric_limits<std::int64_t>::max() - unit.exp)
+            return ExperienceResult::ExperienceFull;
+        int level = unit.level;
+        int points = unit.skillPoints;
+        std::int64_t experience = static_cast<std::int64_t>(unit.exp) + amount;
+        while (level < maxLevel && experience >= expNeededForLevel(level))
+        {
+            if (points == std::numeric_limits<int>::max())
+                return ExperienceResult::PointsFull;
+            experience -= expNeededForLevel(level);
+            ++level;
+            ++points;
+        }
+        if (experience > std::numeric_limits<int>::max())
+            return ExperienceResult::ExperienceFull;
+        unit.level = level;
+        unit.skillPoints = points;
+        unit.exp = static_cast<int>(experience);
+        return ExperienceResult::Applied;
+    }
+
     template <typename TGear, typename... TArgs>
     void addDebugGearToCatalogAndInventory(PartyContext &partyContext, ItemId itemId, const char *key,
                                            const std::string &displayName, const char *description,
@@ -47,11 +84,31 @@ PartyContext &PartyContext::instance()
     return ctx;
 }
 
+bool PartyContext::addGold(int amount)
+{
+    if (amount < 0 || m_gold < 0 || amount > std::numeric_limits<int>::max() - m_gold)
+    {
+        LOG_ERROR("PartyContext", "Cannot add gold: invalid amount or capacity exceeded");
+        return false;
+    }
+    m_gold += amount;
+    return true;
+}
+
 bool PartyContext::purchase(const ItemDefinition &item, int price)
 {
     if (price <= 0 || m_gold < price || !m_inventory.add(item, 1))
         return false;
     m_gold -= price;
+    return true;
+}
+
+bool PartyContext::sell(ItemId itemId, int price)
+{
+    if (price <= 0 || m_gold < 0 || price > std::numeric_limits<int>::max() - m_gold ||
+        !m_inventory.remove(itemId, 1))
+        return false;
+    m_gold += price;
     return true;
 }
 
@@ -66,10 +123,58 @@ bool PartyContext::receiveReward(const std::string &key)
     return false;
 }
 
+bool PartyContext::grantExperience(int rosterId, int amount)
+{
+    if (rosterId < 0 || amount <= 0)
+    {
+        LOG_ERROR("PartyContext", "Cannot grant invalid experience reward: roster ID %d, amount %d", rosterId, amount);
+        return false;
+    }
+    RosterUnit *unit = m_roster.findById(rosterId);
+    const auto &pending = m_questLog.pendingXp();
+    const bool earlierPending = std::any_of(pending.begin(), pending.end(),
+                                             [rosterId](const QuestLog::PendingXp &xp)
+                                             { return xp.rosterId == rosterId; });
+    if (unit && !earlierPending && applyExperience(*unit, amount) == ExperienceResult::Applied)
+        return true;
+    m_questLog.pendingXp().push_back({rosterId, amount});
+    LOG_WARN("PartyContext", "Experience deferred for roster ID %d: %d XP", rosterId, amount);
+    return false;
+}
+
 std::size_t PartyContext::claimPendingRewards()
 {
-    auto &pending = m_questLog.pendingRewards();
+    auto &pendingXp = m_questLog.pendingXp();
     std::size_t count = 0;
+    std::unordered_set<int> blocked;
+    for (auto it = pendingXp.begin(); it != pendingXp.end();)
+    {
+        RosterUnit *unit = m_roster.findById(it->rosterId);
+        if (blocked.count(it->rosterId) == 0 && unit &&
+            applyExperience(*unit, it->amount) == ExperienceResult::Applied)
+        {
+            it = pendingXp.erase(it);
+            ++count;
+        }
+        else
+        {
+            blocked.insert(it->rosterId);
+            ++it;
+        }
+    }
+    auto &pendingGold = m_questLog.pendingGold();
+    for (auto it = pendingGold.begin(); it != pendingGold.end();)
+    {
+        if (m_gold >= 0 && *it <= std::numeric_limits<int>::max() - m_gold)
+        {
+            m_gold += *it;
+            it = pendingGold.erase(it);
+            ++count;
+        }
+        else
+            ++it;
+    }
+    auto &pending = m_questLog.pendingRewards();
     for (auto it = pending.begin(); it != pending.end();)
     {
         const Gear *gear = m_gearCatalog.findByKey(*it);
@@ -237,47 +342,98 @@ bool PartyContext::applyCampaign(const CampaignSave &campaign)
     return true;
 }
 
-std::vector<QuestDefinition> PartyContext::completeQuestsForNode(int nodeId, bool victorious)
+std::vector<QuestDefinition> PartyContext::completeQuestsForNode(int nodeId, bool victorious,
+                                                                 std::string *error)
 {
+    if (error)
+        error->clear();
     m_questLog.ensureLoaded();
 
     std::vector<QuestDefinition> completed;
-    const std::vector<std::string> ids = m_questLog.completeByNode(nodeId, victorious);
+    QuestLog stagedQuests = m_questLog;
+    const std::vector<std::string> ids = stagedQuests.completeByNode(nodeId, victorious);
+    std::int64_t totalGold = 0;
+    std::int64_t totalXp = 0;
     for (const std::string &id : ids)
     {
-        const QuestDefinition *quest = m_questLog.find(id);
+        const QuestDefinition *quest = stagedQuests.find(id);
         if (!quest)
             continue;
         completed.push_back(*quest);
-
-        // Gold
-        if (quest->reward.gold > 0)
-            addGold(quest->reward.gold);
-
-        // Gear drops — one copy per declared key.
-        for (const std::string &key : quest->reward.items)
-            receiveReward(key);
+        totalGold += std::max(0, quest->reward.gold);
+        totalXp += quest->reward.xp;
     }
 
-    // Party XP — shared across the current party (mirrors battle victory).
-    if (!completed.empty())
+    if (totalGold > static_cast<std::int64_t>(std::numeric_limits<int>::max()) - m_gold)
     {
-        const int totalXp = [&completed]()
+        LOG_ERROR("PartyContext", "Cannot complete quests: gold reward exceeds campaign capacity");
+        if (error)
+            *error = "Gold reward exceeds campaign capacity.";
+        return {};
+    }
+
+    RosterSystem stagedRoster = m_roster;
+    if (totalXp > 0)
+    {
+        for (int memberId : m_party.memberIds())
         {
-            int sum = 0;
-            for (const QuestDefinition &q : completed)
-                sum += q.reward.xp;
-            return sum;
-        }();
-        if (totalXp > 0)
-        {
-            for (int memberId : m_party.memberIds())
+            RosterUnit *unit = stagedRoster.findById(memberId);
+            if (!unit)
             {
-                if (RosterUnit *unit = m_roster.findById(memberId))
-                    unit->exp += totalXp;
+                LOG_ERROR("PartyContext", "Cannot complete quests: missing roster ID %d", memberId);
+                if (error)
+                    *error = "A party member is missing from the roster.";
+                return {};
+            }
+            auto &pending = stagedQuests.pendingXp();
+            const bool earlierPending = std::any_of(pending.begin(), pending.end(),
+                                                     [memberId](const QuestLog::PendingXp &xp)
+                                                     { return xp.rosterId == memberId; });
+            if (earlierPending)
+            {
+                std::int64_t remaining = totalXp;
+                while (remaining > 0)
+                {
+                    const int batch = static_cast<int>(std::min<std::int64_t>(remaining, std::numeric_limits<int>::max()));
+                    pending.push_back({memberId, batch});
+                    remaining -= batch;
+                }
+                continue;
+            }
+            const ExperienceResult result = applyExperience(*unit, totalXp);
+            if (result != ExperienceResult::Applied)
+            {
+                LOG_ERROR("PartyContext", "Cannot complete quests: XP or progression capacity for roster ID %d", memberId);
+                if (error)
+                {
+                    if (result == ExperienceResult::PointsFull)
+                        *error = "A party member cannot hold more skill points.";
+                    else if (result == ExperienceResult::ExperienceFull)
+                        *error = "A party member cannot hold more experience.";
+                    else
+                        *error = "A party member has invalid progression.";
+                }
+                return {};
             }
         }
     }
+
+    m_questLog = std::move(stagedQuests);
+    m_gold += static_cast<int>(totalGold);
+    for (int memberId : m_party.memberIds())
+    {
+        RosterUnit *unit = m_roster.findById(memberId);
+        const RosterUnit *staged = stagedRoster.findById(memberId);
+        if (unit && staged)
+        {
+            unit->level = staged->level;
+            unit->exp = staged->exp;
+            unit->skillPoints = staged->skillPoints;
+        }
+    }
+    for (const QuestDefinition &quest : completed)
+        for (const std::string &key : quest.reward.items)
+            receiveReward(key);
 
     return completed;
 }

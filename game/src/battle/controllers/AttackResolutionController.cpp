@@ -90,7 +90,7 @@ void AttackResolutionController::beginResolution(Unit *active, const SkillData *
     // rest of the sequence, rather than re-rolling mid-animation later.
     m_pendingHitResults.clear();
     m_pendingHitIndex = 0;
-    m_pendingAnyDied = false;
+    m_pendingDeaths = 0;
     m_advancePending = false;
     m_globalTargets = skill && skill->targetsAll();
 
@@ -177,6 +177,12 @@ void AttackResolutionController::processNextResult()
     }
 
     PendingHitResult &entry = m_pendingHitResults[m_pendingHitIndex];
+
+    if (entry.target->isDead())
+    {
+        advanceToNextTarget();
+        return;
+    }
 
     if (m_globalTargets && !entry.visualPlayed && !entry.effectPlayed &&
         !m_owner.isGlobalTargetCameraReady())
@@ -292,12 +298,23 @@ void AttackResolutionController::applyOffensiveOutcome(const PendingHitResult &e
     {
         const char *casterName = entry.hitCtx.attacker ? entry.hitCtx.attacker->getName().c_str() : "?";
         ctx.session.applyKo(*entry.target);
-        m_pendingAnyDied = entry.target->isDead() || m_pendingAnyDied;
+        if (entry.target->isDead())
+            ++m_pendingDeaths;
         LOG_INFO("Battle", "%s is KO'd by %s", entry.target->getName().c_str(), casterName);
         return;
     }
 
-    ctx.session.applyDamage(*entry.target, entry.result);
+    if (!skill || skill_effects::hasEffect(*skill, SkillEffectType::Damage))
+    {
+        ctx.session.applyDamage(*entry.target, entry.result);
+        if (entry.target->isDead())
+            ++m_pendingDeaths;
+        ctx.floatingText.enqueue(std::to_string(entry.result.damage), entry.target->getPosition(),
+                                 Color{255, 90, 90, 255});
+        ctx.combatAnimations.enqueue("hit_impact", entry.target->getPosition());
+        LOG_INFO("Battle", "Attack hits %s for %d damage!",
+                 entry.target->getName().c_str(), entry.result.damage);
+    }
 
     // Offensive skill carrying a rider debuff/buff (e.g. drain): apply the stat
     // mod on a landed hit. Status-based riders go through applyStatusRiders.
@@ -309,18 +326,8 @@ void AttackResolutionController::applyOffensiveOutcome(const PendingHitResult &e
                                    skill->statAmount, skill->buffTurns);
     }
 
-    if (entry.target->isDead())
-        m_pendingAnyDied = true;
-
-    ctx.floatingText.enqueue(std::to_string(entry.result.damage), entry.target->getPosition(),
-                             Color{255, 90, 90, 255});
-    ctx.combatAnimations.enqueue("hit_impact", entry.target->getPosition());
-
     if (skill && !skill->statuses.empty())
         applyStatusRiders(entry, *skill);
-
-    LOG_INFO("Battle", "Attack hits %s for %d damage!",
-             entry.target->getName().c_str(), entry.result.damage);
 }
 
 void AttackResolutionController::applyStatusRiders(const PendingHitResult &entry,
@@ -388,10 +395,10 @@ void AttackResolutionController::finishResolution()
 
     // No checkResult() call needed: BattleSession::applyDamage() evaluates the
     // result itself, so it is already current after the hits above.
-    if (m_pendingAnyDied)
+    const bool deathReported = m_pendingDeaths > 0;
+    for (std::size_t i = 0; i < m_pendingDeaths; ++i)
         ctx.eventSystem.emit(BattleTriggerType::OnUnitDeath);
-    const bool deathReported = m_pendingAnyDied;
-    m_pendingAnyDied = false;
+    m_pendingDeaths = 0;
 
     if (m_enemyAction)
     {

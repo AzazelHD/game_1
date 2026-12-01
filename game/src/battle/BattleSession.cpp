@@ -1,6 +1,7 @@
 #include "battle/BattleSession.h"
 #include "data/UnitLoader.h"
 #include "battle/unit/UnitProgression.h"
+#include "engine/core/Log.h"
 #include "systems/PartyContext.h"
 #include <algorithm>
 #include <cassert>
@@ -12,8 +13,10 @@ namespace
     void applyRosterProgression(Unit &unit, const RosterUnit &rosterUnit)
     {
         unit.growToLevel(rosterUnit.level);
-        unit.setExp(rosterUnit.exp);
         unit.importRosterProgression(rosterUnit.skillPoints, rosterUnit.skills);
+        unit.growToLevel(rosterUnit.level);
+        unit.setExp(rosterUnit.exp);
+        unit.setSkillPoints(rosterUnit.skillPoints);
         if (!rosterUnit.customName.empty())
             unit.setDisplayName(rosterUnit.customName);
     }
@@ -28,9 +31,9 @@ void BattleSession::init(const std::vector<UnitSpawn> &spawns,
                          BattleDefeatRule defeatRule)
 {
     m_units.clear();
-    m_units.reserve(UNIT_CAPACITY);
+    m_units.reserve(std::max(spawns.size(), static_cast<std::size_t>(UNIT_CAPACITY)));
     m_unitPtrs.clear();
-    m_unitPtrs.reserve(UNIT_CAPACITY);
+    m_unitPtrs.reserve(std::max(spawns.size(), static_cast<std::size_t>(UNIT_CAPACITY)));
     m_criticalUnits.clear();
     m_bossUnits.clear();
     m_result = BattleResult::Ongoing;
@@ -78,10 +81,13 @@ Unit BattleSession::makeUnit(const UnitSpawn &spawn)
     return unit;
 }
 
-void BattleSession::spawnUnit(const UnitSpawn &spawn)
+bool BattleSession::spawnUnit(const UnitSpawn &spawn)
 {
-    assert(m_units.size() < m_units.capacity() &&
-           "Unit capacity exceeded — increase UNIT_CAPACITY");
+    if (m_units.size() >= m_units.capacity())
+    {
+        LOG_ERROR("BattleSession", "Cannot spawn unit: stable unit storage is full");
+        return false;
+    }
 
     Unit &unit = buildUnit(spawn);
     m_unitPtrs.push_back(&unit);
@@ -92,6 +98,7 @@ void BattleSession::spawnUnit(const UnitSpawn &spawn)
         m_criticalUnits.push_back(&unit);
     if (spawn.isBoss)
         m_bossUnits.push_back(&unit);
+    return true;
 }
 
 void BattleSession::replaceUnit(Unit *dead, const UnitSpawn &spawn)

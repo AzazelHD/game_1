@@ -83,12 +83,8 @@ void HumanTurnController::handleActiveTurn(const Input &input)
             ctx.moveStartPos = active->getPosition();
             ctx.moveStartPointsLeft = active->getMoveRangeLeft();
 
-            // Real BFS-accumulated cost from MovementRange — never re-derive
-            // via manhattanDistance.
-            const int pathCost = ctx.reachableCosts.at(dest);
-
             ctx.phase = BattleState::HumanTurnPhase::ActionMenu;
-            m_state.beginUnitWalk(active, dest, pathCost,
+            m_state.beginUnitWalk(active, dest, false,
                                   [this, active]()
                                   { m_state.openBattleMenu(m_state.canActiveUnitMove(), !active->hasActed(), true, KeyCode::Accept); });
         }

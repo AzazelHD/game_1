@@ -16,9 +16,9 @@ and assets as authoritative over older aspirational plans.
   reliability work in progress.
 - Branch `checkpoint-major-2-progression`, commit `6d290c2`, contains that
   campaign checkpoint plus progression/loadout work in progress.
-- Branch `checkpoint-major-3-enemy-skills` is based on `6d290c2` and contains
-  the latest partial enemy-skills work. Inspect `git status` and `git log`
-  first, rather than assuming whether the latest changes were committed.
+- Branch `checkpoint-major-3-enemy-skills` is based on `6d290c2`; commit
+  `ca369ef` contains the first partial enemy-skills implementation. Inspect
+  `git status` and `git log` first for subsequent work.
 - The engine repository is separate and has its own uncommitted audit work;
   do not stage, overwrite, or revert it as part of game checkpoints.
 - No new checkpoint has been pushed. Do not push without a request.
@@ -26,31 +26,40 @@ and assets as authoritative over older aspirational plans.
 ### Campaign work already present
 
 `PartyContext::applyCampaign` validates staged state before applying it;
-failed shop purchases do not spend gold; undeliverable item rewards persist in
+failed shop purchases do not spend gold, overflowing sales do not remove items;
+undeliverable item rewards and battle gold persist in
 a pending queue; save writes use a verified temporary replacement and failed
 writes/deletions restore the in-memory queue; malformed payloads and corrupt
 queues are rejected; and relevant failures surface to the player. Tests include
 isolated corrupt-save and quest-reward/save/load scenarios.
 
 Still needed: finish the milestone A checklist in `IMPLEMENTATION_GUIDE.md`,
-including broader legacy compatibility and a real battle reward-to-campaign
-integration test. Verify atomic replacement failure behavior and, separately,
-manual campaign/save/shop/quest flows. Do not claim power-loss durability or
-interactive verification without evidence.
+including broader legacy compatibility and separately manual
+campaign/save/shop/quest flows. A headless battle victory test now verifies
+rewards and roster progression survive a save/reload; this is not a manual
+playthrough. Do not claim power-loss durability or interactive verification
+without evidence.
 
 ### Progression work already present
 
 Loading validates persisted skill levels, known skills, categories, duplicates,
-and active-slot limits. Battle units rebuild their template-innate plus equipped
+active-slot limits, and the numeric range and type of class, promotion, unit
+level, experience, skill levels and points. Roster IDs, party IDs, gold and
+world-node IDs are checked before integer conversion. Battle units rebuild their template-innate plus equipped
 skills on import, avoiding stale equipped abilities. The progression window has
 descriptions, active-slot information, innate indicators and scrolling. Tests
-cover invalid saves and two builds surviving a disk save/load into a unit.
+cover invalid saves and two builds surviving disk save/load into actual
+`BattleSession`-created units from their real templates.
 
 Preserve the current class-restricted rules, authored one- and three-level
 skills, costs, auto-equip behavior, existing investments and innate abilities;
 do not adopt the older classless/five-level proposal by accident. Complete the
 milestone B integration/legacy coverage and manually verify the UI and battle
-loadouts. Do not tick unfinished items.
+loadouts. Battle construction now restores promoted class identity and levels
+above the unpromoted cap. Promotion timing is not saved: reconstruction grows
+to the unpromoted cap before restoring promotion, then grows further, so it
+cannot reproduce the actual historical timing of an earlier promotion.
+Do not tick unfinished items.
 
 ### Enemy skills: partial implementation, not accepted
 
@@ -58,10 +67,16 @@ The current working changes add `EnemyAI::chooseOffensiveSkill`, using
 authored skill IDs, MP, action state, range and preview damage. They compare
 against the basic attack, consider area/global affected units and subtract
 friendly-fire utility. When a useful ranged skill is available, the enemy may
-stay in place; otherwise it retains its previous movement behavior. The live
+stay in place; it can also move to enable a cast. The live
 battle path reuses `AttackResolutionController` playback, with enemy-specific
-turn completion instead of reopening the human menu. Selection tests cover
-several eligibility and friendly-fire cases.
+turn completion instead of reopening the human menu. Single-target healing of
+an injured ally is considered when no immediate attack is available. The AI
+can also use a useful single-target buff or debuff and avoids obvious
+no-op refreshes. It considers empty area centers, including after movement, and revalidates
+the center before casting. KO-only skills use hit chance and target HP for
+utility, matching their lethal-on-hit resolution. Tests cover targeting,
+friendly fire and headless live movement, skill/heal/area/KO playback, defeat
+and victory rewards.
 
 This is an experimental slice, **not** a finished tactical planner or verified
 end-to-end behavior. In particular:
@@ -69,32 +84,61 @@ end-to-end behavior. In particular:
 1. Review the uncommitted or latest checkpoint diff carefully before building on
    it. Validate playback, MP/action charging, on-death event counts, victory/
    defeat and exactly-once turn advancement with real integration tests.
-   The current automated tests primarily exercise selection, not the full
-   `BattleState` animation/turn pipeline. Manually check the camera and VFX.
-2. The current planner picks the existing best target, scores skill casts from
-   the current position, and otherwise moves toward that target before choosing
-   again. It does not enumerate and score legal destination/target/area-center
-   combinations, and area centers are limited to the chosen target's tile.
-   Make choices deterministic across insertion orders and account for
-   geometry, occupancy, reachability, enemy/friendly utility and target
-   revalidation. Avoid consuming combat RNG during planning.
-3. Supportive skills, healing, buffs, pure debuffs and KO-only skills are not
-   planned by the current selector. Decide and document appropriate utility
+   Headless integration exercises the `BattleState` animation/turn pipeline,
+   including skipping targets that die during playback, one death event
+   per target killed by an area action, and actor/target death or MP loss
+   during movement; other invalidation cases remain.
+   Manually check the camera and VFX.
+2. The planner compares basic attacks, offensive skills, healing and pure buffs
+   across reachable destinations and centers. The provisional scoring values
+   each useful buff/debuff at one HP and compares capped healing with expected
+   damage. Live tests cover basic attacks, move-to-heal, prioritizing a heal,
+   area healing, and preserving a chosen global buff over a competing heal.
+   Planned action and skill identity are revalidated before playback. Extend
+   and verify unsupported mixed effects and edge cases without changing RNG state.
+3. Single-target healing and buffs, immediate area healing/buffs and global
+   all-unit healing/buffs are planned. Multi-target support scores net
+   allied versus hostile benefit, including beneficial healing riders.
+   Single-target and area healing or buffs are compared within their
+   respective categories; area choices compare legal centers with stable ties.
+   Tests cover selection, geometry and automatically planned area-heal playback.
+   Pure area/global debuffs also use
+   the offensive utility and friendly-fire rules; their selection is tested,
+   with headless area and global playback tests. Combined healing and
+   beneficial buffs are scored together for single, area, and global targets;
+   a headless area cast covers their shared playback. Mixed offensive and
+   supportive effects remain unsupported.
+   Decide and document appropriate utility
    and target legality using existing player semantics; test useful healing,
    no-op avoidance, friendly fire, global effects and mixed-team splash.
+   The shared resolution path avoids damage for pure debuffs; headless
+   integration tests cover selection and execution.
 4. `EnemyAI::takeTurn` and debug/autoplay still use the synchronous basic-only
    path. Ensure these paths share correct execution or explicitly report and
    document their limitations rather than silently diverging.
-5. Account for the pre-existing weighted movement defect before relying on
-   weighted reachable destinations. `MovementRange::compute` marks tiles
-   visited on the first BFS visit despite variable movement costs. A temporary
-   regression on a 4x2 flat grid with start `(0,0)`, movement budget 4, and
-   `grid.getTile({1,0}).moveCost = 2` demonstrated that `(2,1)` was not
-   reported at its cheapest cost of 3, and `(3,1)` should be reachable at
-   cost 4. The deliberately failing test was removed so the suite stays green;
-   recreate it before fixing this defect, and check `Pathfinder` consistency.
+5. `MovementRange::compute` uses least-cost search; a regression exercises a
+   weighted route through the actual battle walk, occupancy, budget deduction,
+   animation and completion callback. Movement commit rechecks the budget and
+   occupied destinations instead of trusting a stale preview. Broader
+   teleport, dynamic-obstacle and interactive coverage remains open.
 6. Preserve the existing policy that enemy movement is exhausted even when
    staying, unless the user explicitly changes that design.
+7. Quest and battle rewards use the same staged progression arithmetic.
+   Quest overflow rejects completion with an error when there is no earlier
+   pending XP; quest XP earned behind pending XP is queued in order. Battle XP is stored as
+   ordered per-unit batches if the roster entry is missing or experience or
+   skill-point capacity is exceeded.
+   The victory overlay indicates pending XP. Batch accumulation avoids integer
+   overflow and the display uses decimal addition; pending XP survives saves.
+   Victory events now run before rewards are calculated, and battle-event
+   initialization clears prior turn and once-fired state. Existing tests cover
+   event ordering, overflow, claiming and a disk round trip; a real
+   victory-triggered XP action and extreme event totals still need a full
+   end-to-end test. No shipped asset currently uses that trigger.
+8. Initial battle units now reserve enough stable storage for large spawn
+   lists; reinforcements are rejected and logged when storage is full, without
+   marking their spawn tile occupied. A regression covers pointer stability
+   and the capacity boundary.
 
 Read sections 6 and 12 of `IMPLEMENTATION_GUIDE.md` for the detailed intended
 steps and acceptance criteria. Some statements there describe the baseline
@@ -103,8 +147,16 @@ behavior as work progresses.
 
 ## Verification and safety
 
-Latest full build and CTest runs after the partial enemy changes: Debug passed
-3/3 tests, and an isolated installed-engine Release configuration passed 3/3.
+Latest full Debug and isolated installed-engine Release builds and CTest runs
+passed 4/4 tests each, including mixed area heal/buff playback, dead-target
+skipping, and per-target death events. The AddressSanitizer test suite also
+passed 4/4; its build emitted
+the expected MSVC incremental-link warning. The integration test exercises
+overflowing battle gold through disk save/reload and exactly-once claiming.
+An intermittent use-after-free in the headless test fixture was reproduced
+with AddressSanitizer: clearing the UI manager freed a battle-owned panel.
+The fixture now removes only blocking windows; 20 sanitizer repetitions and
+30 Debug repetitions of the integration test passed after this correction.
 These tests do not establish that the unfinished milestone is complete.
 No manual campaign, progression, or enemy-skill playthrough was performed.
 

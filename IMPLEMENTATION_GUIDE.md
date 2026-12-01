@@ -102,12 +102,11 @@ baseline; see the in-progress status under milestone A for changes since then.
    and interrupted replacement in a temporary directory. Write a complete
    replacement, verify it, then use an appropriate atomic replacement strategy;
    preserve the previous file and in-memory slot list when writing fails.
-7. **Weighted movement can choose an unaffordable or nonminimal route.**
-   [`MovementRange`](game/src/battle/map/MovementRange.cpp) visits each tile
-   only once in step order, although movement tiles can carry different costs.
-   A temporary automated test confirmed that a destination reachable at cost
-   3 was omitted. Current map loading appears to use uniform costs, so this is
-   not yet demonstrated as a player-facing issue on shipped maps.
+7. **Weighted movement used to omit or overprice reachable routes.**
+   [`MovementRange`](game/src/battle/map/MovementRange.cpp) now uses a
+   least-cost search. A regression verifies the cheapest cost, a destination
+   previously omitted, and the corresponding `Pathfinder` cost on one weighted
+   grid. Broader movement/animation integration remains to be verified.
 8. **Malformed content can silently change meaning.** Unit class, skill
    element/effect, status and quest objective parsers contain fallback paths
    for unknown strings. No current asset was found to exercise these paths.
@@ -200,7 +199,9 @@ void testFailedApplyCampaignIsAtomic()
 }
 ```
 
-For the weighted movement test, register `MovementRange.cpp` in `game_tests`
+The original weighted movement reproducer below is historical; a permanent
+regression now runs in `game_tests`. It uses a different small grid and checks
+the corresponding `Pathfinder` path as well. To recreate the original, register `MovementRange.cpp` in `game_tests`
 and include `battle/map/MovementRange.h` and `engine/data/TileMapData.h`.
 `GameTests.cpp` already includes `Grid`, `BattleMap`, `Unit` and the `require`
 helper:
@@ -272,6 +273,12 @@ For each behavioral change:
    or data changes. Avoid marking manual QA complete without performing it.
 
 ## 4. Milestone A: campaign reliability first
+
+**Current implementation note:** the later work on the milestone C branch
+includes headless battle victory/reward/save-load coverage and partial enemy
+skills, including healing and safe empty area centers. Statements below
+describing those as entirely absent are historical baseline descriptions;
+see `CONTINUE_TOMORROW.md` for current verified status and remaining gaps.
 
 **Goal:** No failed load, purchase, or reward can silently destroy campaign
 state. This is the recommended prerequisite for deeper progression.
@@ -737,9 +744,9 @@ make battle results depend on preview random rolls.
   all-unit includes all living units; splash currently includes allies and
   caster. Single-target legality is checked in human targeting, not by this
   helper. Preserve existing rules or explicitly design a change.
-- Existing movement-range computation has a documented weighted-cost defect.
-  Correct it first if encounters use nonuniform costs; do not use a naive
-  Manhattan estimate as proof that a destination is reachable.
+- Movement range now uses least-cost search for weighted tiles; verify the
+  actual movement commit and animation with nonuniform costs before relying on
+  weighted routes for AI planning. A Manhattan estimate is not proof of reachability.
 
 ### 12.2 Proposal for boundaries and data flow
 

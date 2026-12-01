@@ -49,7 +49,7 @@ public:
 
     int gold() const { return m_gold; }
     void setGold(int gold) { m_gold = gold; }
-    int addGold(int amount) { m_gold += amount; return m_gold; }
+    bool addGold(int amount);
     bool spendGold(int amount)
     {
         if (amount < 0 || m_gold < amount)
@@ -58,13 +58,16 @@ public:
         return true;
     }
     bool purchase(const ItemDefinition &item, int price);
+    bool sell(ItemId itemId, int price);
     bool receiveReward(const std::string &key);
+    bool grantExperience(int rosterId, int amount);
     std::size_t claimPendingRewards();
 
     // Completes any active quest gated on nodeId (victory or arrival) and
     // applies its rewards (gold, gear drops, party XP) to this campaign.
     // Returns the newly-completed quest definitions (for journal/toast UI).
-    std::vector<QuestDefinition> completeQuestsForNode(int nodeId, bool victorious);
+    std::vector<QuestDefinition> completeQuestsForNode(int nodeId, bool victorious,
+                                                       std::string *error = nullptr);
 
     // First-time controls tutorial: shown once when the player picks up their
     // first tavern quest. Fresh games start un-shown; a load restores whatever

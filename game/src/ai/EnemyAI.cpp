@@ -11,6 +11,8 @@
 #include "engine/math/MathUtils.h"
 
 #include <vector>
+#include <algorithm>
+#include <cstdint>
 #include <limits>
 #include <unordered_set>
 
@@ -20,6 +22,114 @@
 
 namespace
 {
+    std::int64_t offensiveTargetScore(const Unit &caster, const Unit &defender,
+                                      const SkillData &skill, const BattleMap &battleMap)
+    {
+        HitContext ctx = CombatSystem::hitContextFor(skill, caster, defender);
+        CombatSystem::applyTileBonuses(ctx, battleMap);
+        const CombatResult result = CombatSystem::preview(ctx);
+        if (skill_effects::hasEffect(skill, SkillEffectType::Ko))
+            return static_cast<std::int64_t>(defender.getCurrentHp()) * static_cast<int>(result.hitChance);
+        if (!skill_effects::hasEffect(skill, SkillEffectType::Damage))
+        {
+            int chance = 0;
+            if (!skill.statKey.empty() && skill.statAmount < 0 && skill.buffTurns > 0 &&
+                defender.activeStatMod(skill_effects::statKindFromKey(skill.statKey)) > skill.statAmount)
+                chance = 100;
+            for (const StatusEffectApply &status : skill.statuses)
+                if (statusInfo(status.type).harmful && status.turns > 0 &&
+                    (status.turns > defender.statusTurns(status.type) ||
+                     (statusInfo(status.type).stacks && status.damagePerTick > 0)))
+                    chance = std::max(chance, std::clamp(status.chance, 0, 100));
+            return static_cast<std::int64_t>(result.hitChance) * chance / 100;
+        }
+        const int effective = result.absorbed
+                                  ? std::min(result.damage, defender.getMaxHp() - defender.getCurrentHp())
+                                  : std::min(result.damage, defender.getCurrentHp());
+        const std::int64_t damage = static_cast<std::int64_t>(effective) * static_cast<int>(result.hitChance);
+        return result.absorbed ? -damage : damage;
+    }
+
+    std::int64_t offensiveSkillScore(const Unit &caster, const Unit &target, const SkillData &skill,
+                                     Vec2i center, const Grid &grid, const BattleMap &battleMap,
+                                     const std::vector<Unit *> &units)
+    {
+        if (!skill.targetsAll() && skill.area <= 0)
+            return offensiveTargetScore(caster, target, skill, battleMap);
+        const RangeRule rule = skill.toRangeRuleFor(caster.getAtkRange(), caster.getJump());
+        const auto tiles = skill.targetsAll() ? std::unordered_set<Vec2i, Vec2iHash>{}
+                                             : AttackRange::computeSplashTiles(grid, battleMap, center, rule);
+        std::int64_t score = 0;
+        for (const Unit *affected : units)
+        {
+            if (!affected || affected->isDead() ||
+                (skill.targetAllEnemies && affected->getTeam() == caster.getTeam()) ||
+                (!skill.targetsAll() && !tiles.count(affected->getPosition())))
+                continue;
+            const auto value = offensiveTargetScore(caster, *affected, skill, battleMap);
+            score += affected->getTeam() == caster.getTeam() ? -value : value;
+        }
+        return score;
+    }
+
+    bool usefulBuff(const SkillData &skill, const Unit &affected)
+    {
+        if (skill_effects::hasEffect(skill, SkillEffectType::Buff) &&
+            !skill.statKey.empty() && skill.statAmount > 0 && skill.buffTurns > 0 &&
+            affected.activeStatMod(skill_effects::statKindFromKey(skill.statKey)) < skill.statAmount)
+            return true;
+        return std::any_of(skill.statuses.begin(), skill.statuses.end(),
+                           [&affected](const StatusEffectApply &status)
+                           { return status.chance > 0 && status.turns > affected.statusTurns(status.type); });
+    }
+
+    std::int64_t multiTargetBuffScore(const Unit &caster, const SkillData &skill, Vec2i center,
+                                      const Grid &grid, const BattleMap &battleMap,
+                                      const std::vector<Unit *> &units)
+    {
+        const RangeRule rule = skill.toRangeRuleFor(caster.getAtkRange(), caster.getJump());
+        const auto tiles = skill.targetsAll() ? std::unordered_set<Vec2i, Vec2iHash>{}
+                                             : AttackRange::computeSplashTiles(grid, battleMap, center, rule);
+        std::int64_t utility = 0;
+        for (const Unit *affected : units)
+            if (affected && !affected->isDead() &&
+                (skill.targetsAll() || tiles.count(affected->getPosition())) && usefulBuff(skill, *affected))
+                utility += affected->getTeam() == caster.getTeam() ? 1 : -1;
+        return utility;
+    }
+
+    std::int64_t multiTargetHealingScore(const Unit &caster, const SkillData &skill, Vec2i center,
+                                         const Grid &grid, const BattleMap &battleMap,
+                                         const std::vector<Unit *> &units)
+    {
+        const RangeRule rule = skill.toRangeRuleFor(caster.getAtkRange(), caster.getJump());
+        const auto tiles = skill.targetsAll() ? std::unordered_set<Vec2i, Vec2iHash>{}
+                                             : AttackRange::computeSplashTiles(grid, battleMap, center, rule);
+        std::int64_t healing = 0;
+        for (const Unit *affected : units)
+        {
+            if (!affected || affected->isDead() ||
+                (!skill.targetsAll() && !tiles.count(affected->getPosition())))
+                continue;
+            const int amount = std::min(affected->getMaxHp() - affected->getCurrentHp(),
+                                        skill_effects::computeHealAmount(CombatSystem::hitContextFor(skill, caster, *affected)));
+            healing += affected->getTeam() == caster.getTeam() ? amount : -amount;
+        }
+        return healing;
+    }
+
+    std::int64_t healingScore(const Unit &caster, const Unit &target, const SkillData &skill,
+                              Vec2i center, const Grid &grid, const BattleMap &battleMap,
+                              const std::vector<Unit *> &units)
+    {
+        if (skill.targetsAll() || skill.area > 0)
+            return multiTargetHealingScore(caster, skill, center, grid, battleMap, units) +
+                   multiTargetBuffScore(caster, skill, center, grid, battleMap, units);
+        return std::min(target.getMaxHp() - target.getCurrentHp(),
+                        skill_effects::computeHealAmount(CombatSystem::hitContextFor(skill, caster, target))) +
+               (usefulBuff(skill, target) ? 1 : 0);
+    }
+
     // Scores a potential target based on multiple factors:
     // - Distance (closer = better)
     // - HP percentage (low HP = finish them)
@@ -63,12 +173,13 @@ namespace
 
     // Returns the best enemy target for this unit, or nullptr if none.
     // Uses scoring system: closest + low HP + kill potential + ally focus.
-    Unit *findBestTarget(const Unit &self, std::vector<Unit *> &allUnits)
+    Unit *findBestTarget(const Unit &self, const std::vector<Unit *> &allUnits,
+                         const std::vector<Unit *> &candidates)
     {
         Unit *bestUnit = nullptr;
         float bestScore = -1.0f;
 
-        for (Unit *u : allUnits)
+        for (Unit *u : candidates)
         {
             if (!u || u->isDead())
                 continue;
@@ -76,7 +187,11 @@ namespace
                 continue; // Don't target allies
 
             const float score = evaluateTarget(&self, u, allUnits);
-            if (score > bestScore)
+            const Vec2i pos = u->getPosition();
+            const Vec2i bestPos = bestUnit ? bestUnit->getPosition() : pos;
+            if (score > bestScore ||
+                (score == bestScore && bestUnit &&
+                 (pos.y < bestPos.y || (pos.y == bestPos.y && pos.x < bestPos.x))))
             {
                 bestScore = score;
                 bestUnit = u;
@@ -84,6 +199,11 @@ namespace
         }
 
         return bestUnit;
+    }
+
+    Unit *findBestTarget(const Unit &self, const std::vector<Unit *> &allUnits)
+    {
+        return findBestTarget(self, allUnits, allUnits);
     }
 
     // Among the reachable tiles, find the one that is closest (Manhattan) to
@@ -117,7 +237,9 @@ namespace
                 continue;
 
             const int d = manhattanDistance(tile, targetPos);
-            if (d < bestDist)
+            if (d < bestDist ||
+                (d == bestDist && best != unit.getPosition() &&
+                 (tile.x < best.x || (tile.x == best.x && tile.y < best.y))))
             {
                 bestDist = d;
                 best = tile;
@@ -133,8 +255,11 @@ EnemyAI::EnemyTurnPlan EnemyAI::planTurn(Unit &unit, Grid &grid, const BattleMap
                                         const SkillData *basicAttack)
 {
     EnemyTurnPlan plan;
+    const SkillData defaultBasic = SkillData::makeBasicAttack();
+    if (!basicAttack)
+        basicAttack = &defaultBasic;
 
-    if (unit.hasMoved() && unit.hasActed())
+    if (unit.isDead() || (unit.hasMoved() && unit.hasActed()))
         return plan;
 
     plan.target = findBestTarget(unit, allUnits);
@@ -144,9 +269,305 @@ EnemyAI::EnemyTurnPlan EnemyAI::planTurn(Unit &unit, Grid &grid, const BattleMap
         return plan;
     }
 
-    if (skills && basicAttack &&
-        chooseOffensiveSkill(unit, plan.target, grid, battleMap, allUnits, *skills, *basicAttack))
-        return plan;
+    auto findAreaCast = [&](const Unit &caster, std::vector<Unit *> &units, std::int64_t &bestScore)
+    {
+        int maxAreaRange = 0;
+        bool hasAreaSkill = false;
+        for (const std::string &id : caster.getSkillIds())
+        {
+            const auto it = skills->find(id);
+            if (it != skills->end() && it->second.area > 0 && !it->second.targetsAll())
+            {
+                hasAreaSkill = true;
+                maxAreaRange = std::max(maxAreaRange, it->second.range);
+            }
+        }
+        if (!hasAreaSkill)
+            return false;
+        const Vec2i origin = caster.getPosition();
+        const auto range = static_cast<std::int64_t>(maxAreaRange);
+        const int minY = static_cast<int>(std::max<std::int64_t>(0, origin.y - range));
+        const int maxY = static_cast<int>(std::min<std::int64_t>(grid.getHeight() - 1, origin.y + range));
+        const int minX = static_cast<int>(std::max<std::int64_t>(0, origin.x - range));
+        const int maxX = static_cast<int>(std::min<std::int64_t>(grid.getWidth() - 1, origin.x + range));
+        Unit *bestTarget = nullptr;
+        Vec2i bestCenter{};
+        std::string bestSkillId;
+        for (int y = minY; y <= maxY; ++y)
+            for (int x = minX; x <= maxX; ++x)
+            {
+                const Vec2i center{x, y};
+                for (Unit *target : units)
+                {
+                    const SkillData *skill = chooseOffensiveSkill(caster, target, grid, battleMap, units,
+                                                                  *skills, *basicAttack, center);
+                    if (!skill)
+                        continue;
+                    const auto score = offensiveSkillScore(caster, *target, *skill, center, grid, battleMap, units);
+                    const Vec2i pos = target->getPosition();
+                    const Vec2i bestPos = bestTarget ? bestTarget->getPosition() : pos;
+                    if (score > bestScore ||
+                        (score == bestScore && bestTarget && center == bestCenter &&
+                         (pos.y < bestPos.y || (pos.y == bestPos.y && pos.x < bestPos.x))))
+                    {
+                        bestScore = score;
+                        bestTarget = target;
+                        bestCenter = center;
+                        bestSkillId = skill->id;
+                    }
+                }
+            }
+        if (!bestTarget)
+            return false;
+        plan.target = bestTarget;
+        plan.castCenter = bestCenter;
+        plan.action = EnemyTurnPlan::Action::OffensiveSkill;
+        plan.skillId = std::move(bestSkillId);
+        return true;
+    };
+
+    if (skills && basicAttack && !unit.hasActed())
+    {
+        std::vector<std::pair<Vec2i, int>> destinations{{unit.getPosition(), 0}};
+        if (!unit.hasMoved())
+        {
+            const auto reachable = MovementRange::compute(
+                grid, battleMap, unit.getPosition(), unit.getMoveRangeLeft(), unit.getTeam(), allUnits,
+                unit.getJump(), MovementRangeOptions{
+                                    .ignoreUnitCollisionAlongPath = unit.hasGearSpecialEffect(GearSpecialEffect::TeleportMovement)});
+            destinations.insert(destinations.end(), reachable.costs.begin(), reachable.costs.end());
+        }
+        std::sort(destinations.begin(), destinations.end(), [](const auto &a, const auto &b)
+        {
+            if (a.second != b.second)
+                return a.second < b.second;
+            return a.first.y != b.first.y ? a.first.y < b.first.y : a.first.x < b.first.x;
+        });
+        std::int64_t bestScore = 0;
+        bool found = false;
+        int healingRange = -1;
+        int buffRange = -1;
+        for (const std::string &id : unit.getSkillIds())
+        {
+            const auto it = skills->find(id);
+            if (it != skills->end() && it->second.area > 0 && !it->second.targetsAll() &&
+                skill_effects::isSupportive(it->second) &&
+                skill_effects::hasEffect(it->second, SkillEffectType::Heal))
+                healingRange = std::max(healingRange, it->second.range);
+            if (it != skills->end() && it->second.area > 0 && !it->second.targetsAll() &&
+                skill_effects::isSupportive(it->second) &&
+                skill_effects::hasEffect(it->second, SkillEffectType::Buff))
+                buffRange = std::max(buffRange, it->second.range);
+        }
+        for (const auto &[position, cost] : destinations)
+        {
+            (void)cost;
+            Unit hypothetical = unit;
+            hypothetical.setPosition(position);
+            std::vector<Unit *> simulatedUnits = allUnits;
+            std::replace(simulatedUnits.begin(), simulatedUnits.end(), &unit, &hypothetical);
+            for (Unit *candidate : simulatedUnits)
+            {
+                if (!candidate || candidate->isDead() || candidate->getTeam() == unit.getTeam())
+                    continue;
+                const RangeRule basicRule = basicAttack->toRangeRuleFor(hypothetical.getAtkRange(), hypothetical.getJump());
+                if (AttackRange::canTarget(grid, battleMap, position, candidate->getPosition(), basicRule))
+                {
+                    const std::int64_t score = offensiveTargetScore(hypothetical, *candidate, *basicAttack, battleMap);
+                    const Vec2i candidatePos = candidate->getPosition();
+                    const Vec2i bestPos = plan.target ? plan.target->getPosition() : candidatePos;
+                    if (score > bestScore ||
+                        (score == bestScore && found && plan.destination == position && !plan.castCenter &&
+                         (candidatePos.y < bestPos.y || (candidatePos.y == bestPos.y && candidatePos.x < bestPos.x))))
+                    {
+                        bestScore = score;
+                        plan.target = candidate;
+                        plan.castCenter.reset();
+                        plan.action = EnemyTurnPlan::Action::BasicAttack;
+                        plan.skillId.clear();
+                        plan.wantsToMove = position != unit.getPosition();
+                        plan.destination = position;
+                        found = true;
+                    }
+                }
+                const SkillData *skill = chooseOffensiveSkill(hypothetical, candidate, grid, battleMap,
+                                                              simulatedUnits, *skills, *basicAttack);
+                if (!skill)
+                    continue;
+                const std::int64_t score = offensiveSkillScore(hypothetical, *candidate, *skill, candidate->getPosition(),
+                                                                grid, battleMap, simulatedUnits);
+                const Vec2i candidatePos = candidate->getPosition();
+                const Vec2i bestPos = plan.target ? plan.target->getPosition() : candidatePos;
+                if (score > bestScore ||
+                    (score == bestScore && found && plan.destination == position && !plan.castCenter &&
+                     (candidatePos.y < bestPos.y || (candidatePos.y == bestPos.y && candidatePos.x < bestPos.x))))
+                {
+                    bestScore = score;
+                    plan.target = candidate;
+                    plan.castCenter.reset();
+                    plan.action = EnemyTurnPlan::Action::OffensiveSkill;
+                    plan.skillId = skill->id;
+                    plan.wantsToMove = position != unit.getPosition();
+                    plan.destination = position;
+                    found = true;
+                }
+            }
+            if (findAreaCast(hypothetical, simulatedUnits, bestScore))
+            {
+                plan.wantsToMove = position != unit.getPosition();
+                plan.destination = position;
+                found = true;
+            }
+            for (Unit *ally : simulatedUnits)
+            {
+                const SkillData *heal = chooseHealingSkill(hypothetical, ally, grid, battleMap, simulatedUnits, *skills);
+                if (!heal)
+                    continue;
+                const std::int64_t amount = healingScore(hypothetical, *ally, *heal, ally->getPosition(),
+                                                         grid, battleMap, simulatedUnits);
+                const std::int64_t score = amount * 100;
+                const Vec2i allyPos = ally->getPosition();
+                const Vec2i bestPos = plan.target == &unit ? position : (plan.target ? plan.target->getPosition() : allyPos);
+                if (score > bestScore ||
+                    (score == bestScore && found && plan.action == EnemyTurnPlan::Action::Heal &&
+                     plan.destination == position && !plan.castCenter &&
+                     (allyPos.y < bestPos.y || (allyPos.y == bestPos.y && allyPos.x < bestPos.x))))
+                {
+                    bestScore = score;
+                    plan.target = ally == &hypothetical ? &unit : ally;
+                    plan.castCenter.reset();
+                    plan.action = EnemyTurnPlan::Action::Heal;
+                    plan.skillId = heal->id;
+                    plan.wantsToMove = position != unit.getPosition();
+                    plan.destination = position;
+                    found = true;
+                }
+            }
+            if (healingRange >= 0)
+            {
+                const auto range = static_cast<std::int64_t>(healingRange);
+                const int minY = static_cast<int>(std::max<std::int64_t>(0, position.y - range));
+                const int maxY = static_cast<int>(std::min<std::int64_t>(grid.getHeight() - 1, position.y + range));
+                const int minX = static_cast<int>(std::max<std::int64_t>(0, position.x - range));
+                const int maxX = static_cast<int>(std::min<std::int64_t>(grid.getWidth() - 1, position.x + range));
+                for (int y = minY; y <= maxY; ++y)
+                    for (int x = minX; x <= maxX; ++x)
+                    {
+                        const Vec2i center{x, y};
+                        for (Unit *ally : simulatedUnits)
+                        {
+                            const SkillData *heal = chooseHealingSkill(hypothetical, ally, grid, battleMap,
+                                                                        simulatedUnits, *skills, center);
+                            if (!heal)
+                                continue;
+                            const std::int64_t score = healingScore(hypothetical, *ally, *heal, center,
+                                                                    grid, battleMap, simulatedUnits) * 100;
+                            const Vec2i allyPos = ally->getPosition();
+                            const Vec2i bestPos = plan.target == &unit ? position : (plan.target ? plan.target->getPosition() : allyPos);
+                            if (score > bestScore ||
+                                (score == bestScore && found && plan.action == EnemyTurnPlan::Action::Heal &&
+                                 plan.destination == position && plan.castCenter == center &&
+                                 (allyPos.y < bestPos.y || (allyPos.y == bestPos.y && allyPos.x < bestPos.x))))
+                            {
+                                bestScore = score;
+                                plan.target = ally == &hypothetical ? &unit : ally;
+                                plan.castCenter = center;
+                                plan.action = EnemyTurnPlan::Action::Heal;
+                                plan.skillId = heal->id;
+                                plan.wantsToMove = position != unit.getPosition();
+                                plan.destination = position;
+                                found = true;
+                            }
+                        }
+                    }
+            }
+            for (Unit *ally : simulatedUnits)
+            {
+                const SkillData *buff = chooseBuffSkill(hypothetical, ally, grid, battleMap, simulatedUnits, *skills);
+                if (!buff)
+                    continue;
+                const std::int64_t score = (buff->targetsAll()
+                    ? multiTargetBuffScore(hypothetical, *buff, ally->getPosition(), grid, battleMap, simulatedUnits)
+                    : 1) * 100;
+                const Vec2i allyPos = ally->getPosition();
+                const Vec2i bestPos = plan.target == &unit ? position : (plan.target ? plan.target->getPosition() : allyPos);
+                if (score > bestScore ||
+                    (score == bestScore && found && plan.action == EnemyTurnPlan::Action::Buff &&
+                     plan.destination == position && !plan.castCenter &&
+                     (allyPos.y < bestPos.y || (allyPos.y == bestPos.y && allyPos.x < bestPos.x))))
+                {
+                    bestScore = score;
+                    plan.target = ally == &hypothetical ? &unit : ally;
+                    plan.castCenter.reset();
+                    plan.action = EnemyTurnPlan::Action::Buff;
+                    plan.skillId = buff->id;
+                    plan.wantsToMove = position != unit.getPosition();
+                    plan.destination = position;
+                    found = true;
+                }
+            }
+            if (buffRange >= 0)
+            {
+                const auto range = static_cast<std::int64_t>(buffRange);
+                const int minY = static_cast<int>(std::max<std::int64_t>(0, position.y - range));
+                const int maxY = static_cast<int>(std::min<std::int64_t>(grid.getHeight() - 1, position.y + range));
+                const int minX = static_cast<int>(std::max<std::int64_t>(0, position.x - range));
+                const int maxX = static_cast<int>(std::min<std::int64_t>(grid.getWidth() - 1, position.x + range));
+                for (int y = minY; y <= maxY; ++y)
+                    for (int x = minX; x <= maxX; ++x)
+                    {
+                        const Vec2i center{x, y};
+                        for (Unit *ally : simulatedUnits)
+                        {
+                            const SkillData *buff = chooseBuffSkill(hypothetical, ally, grid, battleMap,
+                                                                     simulatedUnits, *skills, center);
+                            if (!buff)
+                                continue;
+                            const std::int64_t score = multiTargetBuffScore(hypothetical, *buff, center,
+                                                                            grid, battleMap, simulatedUnits) * 100;
+                            const Vec2i allyPos = ally->getPosition();
+                            const Vec2i bestPos = plan.target == &unit ? position : (plan.target ? plan.target->getPosition() : allyPos);
+                            if (score > bestScore ||
+                                (score == bestScore && found && plan.action == EnemyTurnPlan::Action::Buff &&
+                                 plan.destination == position && plan.castCenter == center &&
+                                 (allyPos.y < bestPos.y || (allyPos.y == bestPos.y && allyPos.x < bestPos.x))))
+                            {
+                                bestScore = score;
+                                plan.target = ally == &hypothetical ? &unit : ally;
+                                plan.castCenter = center;
+                                plan.action = EnemyTurnPlan::Action::Buff;
+                                plan.skillId = buff->id;
+                                plan.wantsToMove = position != unit.getPosition();
+                                plan.destination = position;
+                                found = true;
+                            }
+                        }
+                    }
+            }
+        }
+        if (found)
+            return plan;
+    }
+
+    if (!unit.hasActed())
+    {
+        const SkillData &basic = *basicAttack;
+        const RangeRule rule = basic.toRangeRuleFor(unit.getAtkRange(), unit.getJump());
+        if (!AttackRange::canTarget(grid, battleMap, unit.getPosition(), plan.target->getPosition(), rule))
+        {
+            std::vector<Unit *> attackable;
+            for (Unit *candidate : allUnits)
+                if (candidate && !candidate->isDead() && candidate->getTeam() != unit.getTeam() &&
+                    AttackRange::canTarget(grid, battleMap, unit.getPosition(), candidate->getPosition(), rule))
+                    attackable.push_back(candidate);
+            if (Unit *target = findBestTarget(unit, allUnits, attackable))
+            {
+                plan.target = target;
+                return plan;
+            }
+
+        }
+    }
 
     if (!unit.hasMoved())
     {
@@ -181,6 +602,7 @@ EnemyAI::EnemyTurnPlan EnemyAI::planTurn(Unit &unit, Grid &grid, const BattleMap
 }
 
 EnemyAttackResult EnemyAI::resolveAttack(Unit &unit, Unit *target, const Grid &grid, const BattleMap &battleMap,
+                                        const std::vector<Unit *> &allUnits,
                                         const SkillData &basicAttack)
 {
     EnemyAttackResult out;
@@ -188,7 +610,8 @@ EnemyAttackResult EnemyAI::resolveAttack(Unit &unit, Unit *target, const Grid &g
     if (unit.isDead() || unit.hasActed())
         return out;
 
-    if (!target || target->isDead() || target->getTeam() == unit.getTeam())
+    if (!target || std::find(allUnits.begin(), allUnits.end(), target) == allUnits.end() ||
+        target->isDead() || target->getTeam() == unit.getTeam())
     {
         // No strike rolled — leave hasActed() clear so the turn keeps its
         // move-only cost instead of paying for an attack that never happened.
@@ -237,7 +660,7 @@ void EnemyAI::takeTurn(Unit &unit, Grid &grid, const BattleMap &battleMap, std::
     if (unit.hasMoved() && unit.hasActed())
         return;
 
-    EnemyTurnPlan plan = planTurn(unit, grid, battleMap, allUnits);
+    EnemyTurnPlan plan = planTurn(unit, grid, battleMap, allUnits, nullptr, &basicAttack);
     if (!plan.target)
         return;
 
@@ -259,7 +682,7 @@ void EnemyAI::takeTurn(Unit &unit, Grid &grid, const BattleMap &battleMap, std::
 
     // Sync/debug path: apply the roll immediately (the live battle path goes
     // through BattleState so it can pace + enqueue VFX).
-    const EnemyAttackResult atk = resolveAttack(unit, plan.target, grid, battleMap, basicAttack);
+    const EnemyAttackResult atk = resolveAttack(unit, plan.target, grid, battleMap, allUnits, basicAttack);
     if (atk.attacked && atk.result.hit && atk.target)
         atk.target->takeDamage(atk.result.damage);
 }
@@ -288,25 +711,18 @@ const SkillData *EnemyAI::chooseOffensiveSkill(const Unit &unit, const Unit *tar
                                                 const Grid &grid, const BattleMap &battleMap,
                                                 const std::vector<Unit *> &units,
                                                 const std::unordered_map<std::string, SkillData> &skills,
-                                                const SkillData &basicAttack)
+                                                const SkillData &basicAttack,
+                                                std::optional<Vec2i> areaCenter)
 {
-    if (unit.isDead() || unit.hasActed() || !target || target->isDead() ||
+    if (unit.isDead() || unit.hasActed() || !target ||
+        std::find(units.begin(), units.end(), target) == units.end() || target->isDead() ||
         unit.getTeam() == target->getTeam())
         return nullptr;
 
-    auto score = [&](const SkillData &skill, const Unit &defender)
-    {
-        HitContext ctx = CombatSystem::hitContextFor(skill, unit, defender);
-        CombatSystem::applyTileBonuses(ctx, battleMap);
-        const CombatResult result = CombatSystem::preview(ctx);
-        const float damage = static_cast<float>(result.damage) * result.hitChance;
-        return result.absorbed ? -damage : damage;
-    };
-
-    float bestScore = 0.0f;
+    std::int64_t bestScore = 0;
     const RangeRule basicRule = basicAttack.toRangeRuleFor(unit.getAtkRange(), unit.getJump());
     if (AttackRange::canTarget(grid, battleMap, unit.getPosition(), target->getPosition(), basicRule))
-        bestScore = score(basicAttack, *target);
+        bestScore = offensiveTargetScore(unit, *target, basicAttack, battleMap);
 
     const SkillData *best = nullptr;
     for (const std::string &id : unit.getSkillIds())
@@ -315,35 +731,42 @@ const SkillData *EnemyAI::chooseOffensiveSkill(const Unit &unit, const Unit *tar
         if (it == skills.end())
             continue;
         const SkillData &skill = it->second;
+        const bool pureDebuff = skill_effects::hasEffect(skill, SkillEffectType::Debuff) &&
+                                !skill_effects::hasEffect(skill, SkillEffectType::Damage) &&
+                                !skill_effects::hasEffect(skill, SkillEffectType::Ko);
         if (skill.isBasicAttack ||
             skill.mpCost < 0 || skill.mpCost > unit.getCurrentMp() ||
             skill_effects::isSupportive(skill) ||
-            !skill_effects::hasEffect(skill, SkillEffectType::Damage))
+            (!skill_effects::hasEffect(skill, SkillEffectType::Damage) &&
+             !skill_effects::hasEffect(skill, SkillEffectType::Ko) && !pureDebuff) ||
+            (pureDebuff && (skill_effects::hasEffect(skill, SkillEffectType::Heal) ||
+                            skill_effects::hasEffect(skill, SkillEffectType::Buff) ||
+                            (!skill.statKey.empty() && skill.statAmount > 0) ||
+                            std::any_of(skill.statuses.begin(), skill.statuses.end(),
+                                        [](const StatusEffectApply &status) { return !statusInfo(status.type).harmful; }))) ||
+            (areaCenter && (skill.area <= 0 || skill.targetsAll())))
             continue;
         const RangeRule rule = skill.toRangeRuleFor(unit.getAtkRange(), unit.getJump());
+        const Vec2i center = areaCenter.value_or(target->getPosition());
         if (!skill.targetsAll() &&
-            !AttackRange::canTarget(grid, battleMap, unit.getPosition(), target->getPosition(), rule))
+            !AttackRange::canTarget(grid, battleMap, unit.getPosition(), center, rule))
             continue;
-        float candidate = 0.0f;
-        if (skill.targetsAll() || skill.area > 0)
+        if (areaCenter)
         {
-            const auto tiles = skill.area > 0 && !skill.targetsAll()
-                                   ? AttackRange::computeSplashTiles(grid, battleMap, target->getPosition(), rule)
-                                   : std::unordered_set<Vec2i, Vec2iHash>{};
-            for (const Unit *affected : units)
-            {
-                if (!affected || affected->isDead())
-                    continue;
-                if (skill.targetAllEnemies && affected->getTeam() == unit.getTeam())
-                    continue;
-                if (!skill.targetsAll() && !tiles.count(affected->getPosition()))
-                    continue;
-                const float value = score(skill, *affected);
-                candidate += affected->getTeam() == unit.getTeam() ? -value : value;
-            }
+            bool friendlyCenter = false;
+            for (const Unit *u : units)
+                if (u && !u->isDead() && u->getTeam() == unit.getTeam() && u->getPosition() == center)
+                    friendlyCenter = true;
+            if (friendlyCenter)
+                continue;
         }
-        else
-            candidate = score(skill, *target);
+        if (areaCenter)
+        {
+            const auto tiles = AttackRange::computeSplashTiles(grid, battleMap, center, rule);
+            if (!tiles.count(target->getPosition()))
+                continue;
+        }
+        const std::int64_t candidate = offensiveSkillScore(unit, *target, skill, center, grid, battleMap, units);
         if (candidate > bestScore || (best && candidate == bestScore && skill.id < best->id))
         {
             bestScore = candidate;
@@ -351,4 +774,141 @@ const SkillData *EnemyAI::chooseOffensiveSkill(const Unit &unit, const Unit *tar
         }
     }
     return best;
+}
+
+const SkillData *EnemyAI::chooseHealingSkill(const Unit &unit, const Unit *target,
+                                             const Grid &grid, const BattleMap &battleMap,
+                                             const std::vector<Unit *> &units,
+                                             const std::unordered_map<std::string, SkillData> &skills,
+                                             std::optional<Vec2i> areaCenter)
+{
+    if (unit.isDead() || unit.hasActed() || !target ||
+        std::find(units.begin(), units.end(), target) == units.end() || target->isDead() ||
+        unit.getTeam() != target->getTeam())
+        return nullptr;
+
+    const SkillData *best = nullptr;
+    std::int64_t bestHealing = 0;
+    for (const std::string &id : unit.getSkillIds())
+    {
+        const auto it = skills.find(id);
+        if (it == skills.end())
+            continue;
+        const SkillData &skill = it->second;
+        if (!skill_effects::isSupportive(skill) ||
+            !skill_effects::hasEffect(skill, SkillEffectType::Heal) ||
+            (skill.targetsAll() && (!skill.targetAllUnits || areaCenter)) ||
+            (!skill.targetsAll() && (areaCenter ? skill.area <= 0 : skill.area > 0)) || skill.mpCost < 0 ||
+            skill.mpCost > unit.getCurrentMp() ||
+            (!skill.statKey.empty() && skill.statAmount < 0) ||
+            std::any_of(skill.statuses.begin(), skill.statuses.end(),
+                        [](const StatusEffectApply &status) { return statusInfo(status.type).harmful; }))
+            continue;
+        if (target->getCurrentHp() >= target->getMaxHp() && !usefulBuff(skill, *target))
+            continue;
+        const RangeRule rule = skill.toRangeRuleFor(unit.getAtkRange(), unit.getJump());
+        const Vec2i center = areaCenter.value_or(target->getPosition());
+        if (!skill.targetsAll() && !AttackRange::canTarget(grid, battleMap, unit.getPosition(), center, rule))
+            continue;
+        if (areaCenter)
+        {
+            bool hostileCenter = false;
+            for (const Unit *u : units)
+                if (u && !u->isDead() && u->getTeam() != unit.getTeam() && u->getPosition() == center)
+                    hostileCenter = true;
+            if (hostileCenter)
+                continue;
+            const auto tiles = AttackRange::computeSplashTiles(grid, battleMap, center, rule);
+            if (!tiles.count(target->getPosition()))
+                continue;
+        }
+        const std::int64_t healing = healingScore(unit, *target, skill, center, grid, battleMap, units);
+        if (healing > bestHealing || (best && healing == bestHealing && skill.id < best->id))
+        {
+            bestHealing = healing;
+            best = &skill;
+        }
+    }
+    return best;
+}
+
+const SkillData *EnemyAI::chooseBuffSkill(const Unit &unit, const Unit *target,
+                                          const Grid &grid, const BattleMap &battleMap,
+                                          const std::vector<Unit *> &units,
+                                          const std::unordered_map<std::string, SkillData> &skills,
+                                          std::optional<Vec2i> areaCenter)
+{
+    if (unit.isDead() || unit.hasActed() || !target ||
+        std::find(units.begin(), units.end(), target) == units.end() || target->isDead() ||
+        unit.getTeam() != target->getTeam())
+        return nullptr;
+
+    const SkillData *best = nullptr;
+    std::int64_t bestUtility = 0;
+    for (const std::string &id : unit.getSkillIds())
+    {
+        const auto it = skills.find(id);
+        if (it == skills.end())
+            continue;
+        const SkillData &skill = it->second;
+        if (!skill_effects::isSupportive(skill) ||
+            !skill_effects::hasEffect(skill, SkillEffectType::Buff) ||
+            skill_effects::hasEffect(skill, SkillEffectType::Heal) ||
+            skill_effects::hasEffect(skill, SkillEffectType::Ko) ||
+            (!skill.targetsAll() && (areaCenter ? skill.area <= 0 : skill.area > 0)) ||
+            (skill.targetsAll() && (!skill.targetAllUnits || areaCenter)) || skill.mpCost < 0 ||
+            skill.mpCost > unit.getCurrentMp() ||
+            (!skill.statKey.empty() && skill.statAmount < 0) ||
+            std::any_of(skill.statuses.begin(), skill.statuses.end(),
+                        [](const StatusEffectApply &status) { return statusInfo(status.type).harmful; }))
+            continue;
+        const RangeRule rule = skill.toRangeRuleFor(unit.getAtkRange(), unit.getJump());
+        const Vec2i center = areaCenter.value_or(target->getPosition());
+        if (!skill.targetsAll() && !AttackRange::canTarget(grid, battleMap, unit.getPosition(), center, rule))
+            continue;
+        if (areaCenter)
+        {
+            bool hostileCenter = false;
+            for (const Unit *u : units)
+                if (u && !u->isDead() && u->getTeam() != unit.getTeam() && u->getPosition() == center)
+                    hostileCenter = true;
+            const auto tiles = AttackRange::computeSplashTiles(grid, battleMap, center, rule);
+            if (hostileCenter || !tiles.count(target->getPosition()))
+                continue;
+        }
+        const std::int64_t utility = skill.targetsAll() || areaCenter
+                                         ? multiTargetBuffScore(unit, skill, center, grid, battleMap, units)
+                                         : (usefulBuff(skill, *target) ? 1 : 0);
+        if (utility > bestUtility || (best && utility == bestUtility && skill.id < best->id))
+        {
+            best = &skill;
+            bestUtility = utility;
+        }
+    }
+    return best;
+}
+
+const SkillData *EnemyAI::revalidatePlannedSkill(const EnemyTurnPlan &plan, const Unit &unit,
+                                                 const Grid &grid, const BattleMap &battleMap,
+                                                 const std::vector<Unit *> &units,
+                                                 const std::unordered_map<std::string, SkillData> &skills,
+                                                 const SkillData &basicAttack)
+{
+    const SkillData *skill = nullptr;
+    switch (plan.action)
+    {
+    case EnemyTurnPlan::Action::OffensiveSkill:
+        skill = chooseOffensiveSkill(unit, plan.target, grid, battleMap, units, skills, basicAttack, plan.castCenter);
+        break;
+    case EnemyTurnPlan::Action::Heal:
+        skill = chooseHealingSkill(unit, plan.target, grid, battleMap, units, skills, plan.castCenter);
+        break;
+    case EnemyTurnPlan::Action::Buff:
+        skill = chooseBuffSkill(unit, plan.target, grid, battleMap, units, skills, plan.castCenter);
+        break;
+    case EnemyTurnPlan::Action::Automatic:
+    case EnemyTurnPlan::Action::BasicAttack:
+        break;
+    }
+    return skill && skill->id == plan.skillId ? skill : nullptr;
 }

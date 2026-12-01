@@ -19,21 +19,30 @@ MovementCommitResult MovementCommitSystem::commitMovement(BattleSession &session
 {
     MovementCommitResult result;
 
-    if (!unit)
+    if (!unit || !grid.isValid(destination))
         return result;
+
+    for (const Unit *other : session.getUnitPtrs())
+        if (other && other != unit && !other->isDead() && other->getPosition() == destination)
+            return result;
 
     const Vec2i start = unit->getPosition();
     const bool teleporting = unit->hasGearSpecialEffect(GearSpecialEffect::TeleportMovement);
 
     if (teleporting)
     {
+        const auto reachable = MovementRange::compute(grid, map, start, unit->getMoveRangeLeft(),
+                                                       unit->getTeam(), session.getUnitPtrs(),
+                                                       unit->getJump(),
+                                                       MovementRangeOptions{.ignoreUnitCollisionAlongPath = true});
+        const auto cost = reachable.costs.find(destination);
+        if (cost == reachable.costs.end())
+            return result;
         result.valid = true;
         result.teleport = true;
+        result.cost = cost->second;
         return result;
     }
-
-    if (!grid.isValid(destination))
-        return result;
 
     std::unordered_map<Vec2i, int, Vec2iHash> unitTeamAt;
     for (Unit *u : session.getUnitPtrs())
@@ -70,6 +79,19 @@ MovementCommitResult MovementCommitSystem::commitMovement(BattleSession &session
     };
 
     result.path = Pathfinder::findPath(grid, PathRequest{start, destination}, rules);
-    result.valid = !result.path.empty();
+    if (result.path.size() < 2)
+        return result;
+    for (std::size_t i = 1; i < result.path.size(); ++i)
+    {
+        const int step = grid.getMoveCost(result.path[i - 1], result.path[i]);
+        if (step < 0 || step > unit->getMoveRangeLeft() - result.cost)
+        {
+            result.path.clear();
+            result.cost = 0;
+            return result;
+        }
+        result.cost += step;
+    }
+    result.valid = true;
     return result;
 }

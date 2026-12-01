@@ -103,7 +103,7 @@ void WorldMapState::onEnter()
     {
         auto *dialog = m_uiManager.push<DialogWindow>(WindowId::RewardNotice);
         dialog->setFont(FontManager::instance().get(FontRole::Body));
-        dialog->start({DialogWindow::Line{.speaker = "Rewards", .text = "Pending items delivered: " + std::to_string(claimed) + "."}});
+        dialog->start({DialogWindow::Line{.speaker = "Rewards", .text = "Pending rewards delivered: " + std::to_string(claimed) + "."}});
     }
     if (!ctx.controlsTutorialShown())
     {
@@ -220,7 +220,7 @@ void WorldMapState::update(float dt)
         {
             auto *dialog = m_uiManager.push<DialogWindow>(WindowId::RewardNotice);
             dialog->setFont(FontManager::instance().get(FontRole::Body));
-            dialog->start({DialogWindow::Line{.speaker = "Rewards", .text = "Pending items delivered: " + std::to_string(claimed) + "."}});
+            dialog->start({DialogWindow::Line{.speaker = "Rewards", .text = "Pending rewards delivered: " + std::to_string(claimed) + "."}});
         }
     }
 
@@ -629,7 +629,18 @@ void WorldMapState::completeQuestObjectives(int nodeId, bool victorious)
     PartyContext &context = PartyContext::instance();
     context.ensureInitialized();
 
-    const std::vector<QuestDefinition> completed = context.completeQuestsForNode(nodeId, victorious);
+    std::string rewardError;
+    const std::vector<QuestDefinition> completed = context.completeQuestsForNode(nodeId, victorious, &rewardError);
+    if (!rewardError.empty())
+    {
+        m_uiManager.popById(WindowId::WorldMapQuestComplete);
+        auto *dialog = m_uiManager.push<DialogWindow>(WindowId::WorldMapQuestComplete);
+        dialog->setFont(FontManager::instance().get(FontRole::Body));
+        dialog->start({DialogWindow::Line{
+            .speaker = "Quest",
+            .text = rewardError + " Quest completion and rewards were not applied."}});
+        return;
+    }
     if (completed.empty())
         return;
 
@@ -640,7 +651,11 @@ void WorldMapState::completeQuestObjectives(int nodeId, bool victorious)
         if (quest.reward.gold > 0)
             text += " Received " + std::to_string(quest.reward.gold) + " gold.";
         if (quest.reward.xp > 0)
-            text += " Party gained " + std::to_string(quest.reward.xp) + " XP.";
+        {
+            text += " Party awarded " + std::to_string(quest.reward.xp) + " XP.";
+            if (!context.questLog().pendingXp().empty())
+                text += " Some XP is pending.";
+        }
         if (!context.questLog().pendingRewards().empty())
             text += " Some rewards are pending: free inventory space or check missing item data.";
         lines.push_back(DialogWindow::Line{.speaker = "Quest", .text = std::move(text)});

@@ -381,6 +381,8 @@ void Unit::importRosterProgression(int skillPoints, const SkillProgression &prog
 {
     m_skillPoints = skillPoints;
     m_skillProgression = progression;
+    m_data.baseClass = progression.getBaseClass();
+    m_data.promotion = progression.getPromotion();
     m_data.skillIds = m_innateSkillIds;
 
     // Equipped Active skills become battle actions. The progression id IS the

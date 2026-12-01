@@ -116,7 +116,7 @@ private:
 
     std::vector<PendingHitResult> m_pendingHitResults;
     std::size_t m_pendingHitIndex = 0;
-    bool m_pendingAnyDied = false;
+    std::size_t m_pendingDeaths = 0;
     bool m_advancePending = false;
     bool m_globalTargets = false;
     bool m_enemyAction = false;

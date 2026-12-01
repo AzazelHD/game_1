@@ -404,14 +404,30 @@ learned.
 
 Progression loads reject unknown learned skills, out-of-range levels,
 duplicate equipped entries, category mismatches and equipped skills without a
-learned level. A legacy roster entry without a saved class requires its unit
-template to be readable; the loader does not guess the class.
+learned level. Saved class and promotion values must be valid integer enums;
+unit level, experience, skill points and skill levels must be integers in range.
+Roster and party IDs, gold and world node IDs must also be nonnegative
+integers representable by `int`; roster IDs must leave room for the next ID.
+A legacy roster entry without a saved class requires its unit template to be
+readable; the loader does not guess the class.
 
 The optional `questLog.pendingRewards` array stores gear catalog keys for
 quest or battle rewards that could not be delivered. Missing means no pending
 rewards for older saves. Invalid entries reject the campaign load. Once space
 is available, rewards are delivered on the world map or after selling an item;
 unknown keys remain pending and are logged rather than discarded.
+The optional `questLog.pendingGold` array stores positive, `int`-representable
+battle gold rewards that could not fit in the purse. Missing means no pending
+gold; malformed amounts reject the load. Each batch remains pending until it
+fits and is then delivered once, alongside any claimable item rewards.
+The optional `questLog.pendingXp` array holds objects with nonnegative
+`rosterId` and positive `amount` integer fields. Battle XP that cannot fit
+the unit's progression remains queued in order for that roster member and is
+retried when pending rewards are claimed. Quest XP earned while earlier XP is
+pending is appended to that member's queue rather than bypassing it. Missing
+means no pending XP.
+Invalid entries reject the load; rewards for absent roster members remain
+pending rather than being discarded.
 Still at `formatVersion` 4, the campaign payload also carries the two
 first-time-tip flags `controlsTutorialShown` and `battleControlsTutorialShown`
 (booleans). They are campaign-lifetime, so `PartyContext::applyCampaign`

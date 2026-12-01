@@ -16,6 +16,12 @@
 class QuestLog
 {
 public:
+    struct PendingXp
+    {
+        int rosterId;
+        int amount;
+    };
+
     // Loads the quest catalog (assets/quests). Safe to call repeatedly;
     // definitions loaded once.
     void ensureLoaded();
@@ -65,6 +71,10 @@ public:
     const std::vector<std::string> &pendingRewards() const { return m_pendingRewards; }
     void addPendingReward(std::string key) { m_pendingRewards.push_back(std::move(key)); }
     std::vector<std::string> &pendingRewards() { return m_pendingRewards; }
+    const std::vector<int> &pendingGold() const { return m_pendingGold; }
+    std::vector<int> &pendingGold() { return m_pendingGold; }
+    const std::vector<PendingXp> &pendingXp() const { return m_pendingXp; }
+    std::vector<PendingXp> &pendingXp() { return m_pendingXp; }
 
 private:
     void markCompleted(const std::string &id);
@@ -73,4 +83,6 @@ private:
     std::unordered_map<std::string, bool> m_active;
     std::unordered_map<std::string, bool> m_completed;
     std::vector<std::string> m_pendingRewards;
+    std::vector<int> m_pendingGold;
+    std::vector<PendingXp> m_pendingXp;
 };

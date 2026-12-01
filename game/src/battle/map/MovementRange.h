@@ -27,11 +27,11 @@ struct Vec2iHash
 };
 
 // MovementRange computes which tiles are reachable from a start position
-// using BFS flood-fill with a movement budget.
+// using least-cost flood-fill with a movement budget.
 class MovementRange
 {
 public:
-    // reachable and costs are populated together from a single BFS pass —
+    // reachable and costs are populated together from a least-cost pass —
     // costs[tile] is the ACTUAL accumulated path cost to reach that tile
     // (accounting for obstacles/detours), never a straight-line estimate.
     // Every key in reachable has a corresponding entry in costs, always.

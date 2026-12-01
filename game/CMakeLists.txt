@@ -256,40 +256,11 @@ target_link_libraries(game PRIVATE
 )
 
 if(BUILD_TESTING)
+    set(GAME_TEST_SOURCES ${GAME_SOURCES})
+    list(REMOVE_ITEM GAME_TEST_SOURCES src/main.cpp)
     add_executable(game_tests
         tests/GameTests.cpp
-        src/ui/UIKeyRepeat.cpp
-        src/ui/UIScale.cpp
-        src/ui/UnitPortrait.cpp
-        src/ui/windows/UnitDetailWindow.cpp
-        src/systems/QuestLog.cpp
-        src/systems/PartyContext.cpp
-        src/systems/PartySystem.cpp
-        src/data/QuestLoader.cpp
-        src/battle/systems/BattleCameraController.cpp
-        src/renderer/BattleLayout.cpp
-        src/renderer/BattleWorldProjection.cpp
-        src/battle/combat/PendingAttackController.cpp
-        src/battle/combat/CombatSystem.cpp
-        src/battle/combat/SkillEffects.cpp
-        src/ai/EnemyAI.cpp
-        src/battle/map/MovementRange.cpp
-        src/battle/map/AttackRange.cpp
-        src/battle/map/Grid.cpp
-        src/battle/map/BattleMap.cpp
-        src/battle/unit/Unit.cpp
-        src/battle/unit/UnitProgression.cpp
-        src/battle/unit/SkillProgression.cpp
-        src/battle/unit/RecruitmentRules.cpp
-        src/inventory/EquipRules.cpp
-        src/inventory/GearCatalog.cpp
-        src/inventory/Inventory.cpp
-        src/inventory/Item.cpp
-        src/inventory/GearCategory.cpp
-        src/data/SkillLoader.cpp
-        src/data/UnitLoader.cpp
-        src/systems/AudioManager.cpp
-        src/systems/RosterSystem.cpp
+        ${GAME_TEST_SOURCES}
     )
     target_include_directories(game_tests PRIVATE src ../engine/include)
     target_link_libraries(game_tests PRIVATE TRPG::engine SDL3::SDL3 SDL3_mixer::SDL3_mixer SDL3_ttf::SDL3_ttf)
@@ -303,9 +274,13 @@ if(BUILD_TESTING)
     add_test(NAME game_tests COMMAND game_tests)
     add_test(NAME game_corrupt_save_test COMMAND game_tests --corrupt-save)
     add_test(NAME game_campaign_loop_test COMMAND game_tests --campaign-loop)
+    add_test(NAME game_battle_integration_test COMMAND game_tests --battle-integration)
     set_tests_properties(game_tests game_corrupt_save_test game_campaign_loop_test PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         ENVIRONMENT "SDL_AUDIO_DRIVER=dummy")
+    set_tests_properties(game_battle_integration_test PROPERTIES
+        WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
+        ENVIRONMENT "SDL_AUDIO_DRIVER=dummy;SDL_VIDEODRIVER=dummy")
 endif()
 
 # Automatically copy required runtime DLLs next to the executable on Windows.

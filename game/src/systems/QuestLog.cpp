@@ -3,6 +3,8 @@
 #include "data/QuestLoader.h"
 
 #include <algorithm>
+#include <cstdint>
+#include <limits>
 #include <stdexcept>
 
 void QuestLog::ensureLoaded()
@@ -150,6 +152,10 @@ nlohmann::json QuestLog::toJson() const
     }
     j["completed"] = std::move(completed);
     j["pendingRewards"] = m_pendingRewards;
+    j["pendingGold"] = m_pendingGold;
+    j["pendingXp"] = nlohmann::json::array();
+    for (const PendingXp &entry : m_pendingXp)
+        j["pendingXp"].push_back({{"rosterId", entry.rosterId}, {"amount", entry.amount}});
     return j;
 }
 
@@ -181,11 +187,77 @@ bool QuestLog::fromJson(const nlohmann::json &j)
         }
     }
 
+    std::vector<int> pendingGold;
+    if (j.contains("pendingGold"))
+    {
+        if (!j["pendingGold"].is_array())
+            return false;
+        for (const auto &entry : j["pendingGold"])
+        {
+            if (!entry.is_number_integer())
+                return false;
+            if (entry.is_number_unsigned())
+            {
+                const auto amount = entry.get<std::uint64_t>();
+                if (amount == 0 || amount > static_cast<std::uint64_t>(std::numeric_limits<int>::max()))
+                    return false;
+                pendingGold.push_back(static_cast<int>(amount));
+            }
+            else
+            {
+                const auto amount = entry.get<std::int64_t>();
+                if (amount <= 0 || amount > std::numeric_limits<int>::max())
+                    return false;
+                pendingGold.push_back(static_cast<int>(amount));
+            }
+        }
+    }
+
+    std::vector<PendingXp> pendingXp;
+    if (j.contains("pendingXp"))
+    {
+        if (!j["pendingXp"].is_array())
+            return false;
+        for (const auto &entry : j["pendingXp"])
+        {
+            if (!entry.is_object() || !entry.contains("rosterId") || !entry.contains("amount"))
+                return false;
+            const auto readInt = [](const nlohmann::json &value, int minimum, int &result)
+            {
+                if (!value.is_number_integer())
+                    return false;
+                if (value.is_number_unsigned())
+                {
+                    const auto n = value.get<std::uint64_t>();
+                    if (n < static_cast<std::uint64_t>(minimum) ||
+                        n > static_cast<std::uint64_t>(std::numeric_limits<int>::max()))
+                        return false;
+                    result = static_cast<int>(n);
+                }
+                else
+                {
+                    const auto n = value.get<std::int64_t>();
+                    if (n < minimum || n > std::numeric_limits<int>::max())
+                        return false;
+                    result = static_cast<int>(n);
+                }
+                return true;
+            };
+            PendingXp xp{};
+            if (!readInt(entry["rosterId"], 0, xp.rosterId) ||
+                !readInt(entry["amount"], 1, xp.amount))
+                return false;
+            pendingXp.push_back(xp);
+        }
+    }
+
     ensureLoaded();
 
     m_active.clear();
     m_completed.clear();
     m_pendingRewards = std::move(pendingRewards);
+    m_pendingGold = std::move(pendingGold);
+    m_pendingXp = std::move(pendingXp);
 
     if (j.contains("active") && j["active"].is_array())
     {

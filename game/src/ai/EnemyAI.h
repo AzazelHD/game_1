@@ -1,6 +1,8 @@
 #pragma once
 
 #include <vector>
+#include <optional>
+#include <string>
 #include <unordered_map>
 #include "engine/math/Vec2.h"
 #include "battle/combat/CombatSystem.h"
@@ -30,9 +32,13 @@ public:
     // attack once arrival completes.
     struct EnemyTurnPlan
     {
+        enum class Action { Automatic, BasicAttack, OffensiveSkill, Heal, Buff };
         Unit *target = nullptr;
         bool wantsToMove = false;
         Vec2i destination{};
+        std::optional<Vec2i> castCenter;
+        Action action = Action::Automatic;
+        std::string skillId;
     };
 
     static EnemyTurnPlan planTurn(Unit &unit, Grid &grid, const BattleMap &battleMap,
@@ -47,6 +53,7 @@ public:
     // resolve through one code path. Returns the roll result but does NOT
     // apply damage; see EnemyAttackResult.
     static EnemyAttackResult resolveAttack(Unit &unit, Unit *target, const Grid &grid, const BattleMap &battleMap,
+                                          const std::vector<Unit *> &allUnits,
                                           const SkillData &basicAttack);
 
     // Synchronous, instant, unanimated — still used by debug-only paths
@@ -59,6 +66,22 @@ public:
                             std::vector<Unit *> &allUnits, const SkillData &basicAttack);
     static Unit *chooseTarget(const Unit &unit, std::vector<Unit *> &allUnits);
     static const SkillData *chooseOffensiveSkill(const Unit &unit, const Unit *target,
+                                                  const Grid &grid, const BattleMap &battleMap,
+                                                  const std::vector<Unit *> &units,
+                                                  const std::unordered_map<std::string, SkillData> &skills,
+                                                  const SkillData &basicAttack,
+                                                  std::optional<Vec2i> areaCenter = std::nullopt);
+    static const SkillData *chooseHealingSkill(const Unit &unit, const Unit *target,
+                                               const Grid &grid, const BattleMap &battleMap,
+                                               const std::vector<Unit *> &units,
+                                               const std::unordered_map<std::string, SkillData> &skills,
+                                               std::optional<Vec2i> areaCenter = std::nullopt);
+    static const SkillData *chooseBuffSkill(const Unit &unit, const Unit *target,
+                                            const Grid &grid, const BattleMap &battleMap,
+                                            const std::vector<Unit *> &units,
+                                            const std::unordered_map<std::string, SkillData> &skills,
+                                            std::optional<Vec2i> areaCenter = std::nullopt);
+    static const SkillData *revalidatePlannedSkill(const EnemyTurnPlan &plan, const Unit &unit,
                                                   const Grid &grid, const BattleMap &battleMap,
                                                   const std::vector<Unit *> &units,
                                                   const std::unordered_map<std::string, SkillData> &skills,

@@ -40,15 +40,13 @@ struct UnitSpawn
 //   getResult()   — check if battle is over
 //
 // Mid-battle spawns (reinforcements, summons):
-//   spawnUnit(spawn) — safe as long as m_units.size() < m_units.capacity().
-//   Always call init() with a large enough reserve (default: 64 slots).
-//   An assert fires in debug if capacity is exceeded before a reallocation
-//   can invalidate TurnQueue's non-owning Unit* pointers.
+//   spawnUnit(spawn) rejects additions that would invalidate existing
+//   non-owning Unit pointers.
 class BattleSession
 {
 public:
     // Load all units from spawn list and initialise the turn queue.
-    // Reserves UNIT_CAPACITY slots upfront so mid-battle spawns are safe.
+    // Reserves at least UNIT_CAPACITY slots upfront for mid-battle spawns.
     // TurnQueue holds non-owning Unit* pointers — m_units must never reallocate.
     void init(const std::vector<UnitSpawn> &spawns,
               BattleVictoryRule victoryRule = {},
@@ -60,8 +58,8 @@ public:
 
     // Spawn a new unit mid-battle (reinforcement, summon, etc.).
     // Inserts the unit into m_units and re-inserts it into the turn queue.
-    // Asserts that m_units.size() < m_units.capacity() to prevent reallocation.
-    void spawnUnit(const UnitSpawn &spawn);
+    // Returns false if stable storage is full.
+    bool spawnUnit(const UnitSpawn &spawn);
 
     // Replaces a disappeared unit's slot with a new spawn.
     // Used for wave missions — reuses the same memory slot so

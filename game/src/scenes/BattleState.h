@@ -7,6 +7,7 @@
 #include "engine/renderer/Camera.h"
 #include "engine/statemachine/StateMachine.h"
 #include "engine/input/KeyCode.h"
+#include "ai/EnemyAI.h"
 #include "battle/controllers/HumanTurnController.h"
 #include "battle/controllers/AttackResolutionController.h"
 #include "battle/controllers/DeploymentPhaseController.h"
@@ -39,6 +40,7 @@
 
 #include <functional>
 #include <memory>
+#include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
@@ -304,7 +306,7 @@ public:
     // DeploymentPhaseController.
     void openBattleMenu(bool canMove, bool canAttack, bool canWait, KeyCode trigger);
     BattleMenuController &battleMenu() { return m_battleMenu; }
-    void beginUnitWalk(Unit *unit, Vec2i dest, int pathCost, std::function<void()> onComplete);
+    void beginUnitWalk(Unit *unit, Vec2i dest, bool exhaustMovement, std::function<void()> onComplete);
     MovementAnimationController &movementAnimation() { return m_movementAnimation; }
     bool canActiveUnitMove() const;
     HitContext makeHitContext(Unit *attacker, Unit *target, const SkillData *skill) const;
@@ -402,13 +404,15 @@ private:
     std::unordered_map<std::string, SkillData> m_skillDB;
     const BattleDefinition *m_battleDefinition = nullptr;
     BattleEventSystem m_eventSystem;
-    int m_pendingRewardXp = 0;
+    std::vector<int> m_pendingRewardXp;
     bool m_rewardXpAwarded = false;
 
     // Snapshot of the last victory reward grant, used by renderEndOverlay()
     // to summarize earnings. Computed once in applyVictoryRewards().
     int m_rewardGold = 0;
-    int m_rewardXpEach = 0;
+    bool m_rewardGoldPending = false;
+    std::string m_rewardXpEach = "0";
+    bool m_rewardXpPending = false;
     std::vector<std::string> m_rewardDropNames;
     std::vector<int> m_rewardDropCounts;
     std::vector<std::string> m_rewardLevelUps;
@@ -589,6 +593,6 @@ private:
     void showDialogueFromEvent(const std::string &text);
     void spawnEnemyFromEvent(const std::string &templatePath);
 
-    void resolveEnemyAttack(Unit &unit, Unit *target);
+    void resolveEnemyAttack(Unit &unit, const EnemyAI::EnemyTurnPlan &plan);
     void applyVictoryRewards();
 };

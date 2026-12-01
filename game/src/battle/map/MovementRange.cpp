@@ -17,17 +17,17 @@ MovementRange::Result MovementRange::compute(
     MovementRangeOptions options)
 {
     Result result;
-    std::unordered_set<Vec2i, Vec2iHash> visited;
+    std::unordered_map<Vec2i, int, Vec2iHash> bestCosts;
 
     struct Node
     {
         Vec2i pos;
-        int remaining;
         int costSoFar;
     };
-    std::queue<Node> q;
-    q.push({start, movementPoints, 0});
-    visited.insert(start);
+    auto moreExpensive = [](const Node &a, const Node &b) { return a.costSoFar > b.costSoFar; };
+    std::priority_queue<Node, std::vector<Node>, decltype(moreExpensive)> q(moreExpensive);
+    q.push({start, 0});
+    bestCosts.emplace(start, 0);
 
     // Quick lookup: which unit (by team) is on each tile
     std::unordered_map<Vec2i, int, Vec2iHash> unitTeamAt; // position -> team
@@ -67,22 +67,24 @@ MovementRange::Result MovementRange::compute(
 
     while (!q.empty())
     {
-        Node cur = q.front();
+        Node cur = q.top();
         q.pop();
+        if (cur.costSoFar != bestCosts.at(cur.pos))
+            continue;
 
         for (const Vec2i &d : dirs)
         {
             Vec2i next = {cur.pos.x + d.x, cur.pos.y + d.y};
 
-            if (!canEnter(cur.pos, next, cur.remaining))
+            if (!canEnter(cur.pos, next, movementPoints - cur.costSoFar))
                 continue;
-            if (visited.count(next))
-                continue;
-
-            visited.insert(next);
 
             const int stepCost = grid.getMoveCost(cur.pos, next);
             const int totalCost = cur.costSoFar + stepCost;
+            const auto previous = bestCosts.find(next);
+            if (previous != bestCosts.end() && previous->second <= totalCost)
+                continue;
+            bestCosts[next] = totalCost;
 
             // Occupied tiles are never landing destinations. In normal mode
             // enemies were rejected above and allies may be traversed only.
@@ -93,7 +95,7 @@ MovementRange::Result MovementRange::compute(
                 result.costs[next] = totalCost;
             }
 
-            q.push({next, cur.remaining - stepCost, totalCost});
+            q.push({next, totalCost});
         }
     }
 

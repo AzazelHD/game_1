@@ -17,6 +17,7 @@ struct MovementCommitResult
 {
     bool valid = false;
     bool teleport = false;
+    int cost = 0;
     std::vector<Vec2i> path;
 };
 
@@ -25,7 +26,8 @@ struct MovementCommitResult
 //
 // It uses the same walkability rules MovementRange used (height/jump
 // restriction, enemy-blocks/ally-passes-through occupancy), so Pathfinder
-// reconstructs the SAME path MovementRange already found reachable.
+// reconstructs a path to the chosen destination. Occupied destinations are
+// rejected even for teleporting units.
 // Teleporting units skip path reconstruction — the move commits instantly.
 class MovementCommitSystem
 {

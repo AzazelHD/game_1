@@ -49,6 +49,7 @@
 
 #include <algorithm>
 #include <cmath>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <vector>
@@ -61,6 +62,21 @@
 
 namespace
 {
+    void addXpToDisplay(std::string &total, int amount)
+    {
+        std::int64_t carry = amount;
+        std::size_t position = total.size();
+        while (carry > 0 && position > 0)
+        {
+            --position;
+            carry += total[position] - '0';
+            total[position] = static_cast<char>('0' + carry % 10);
+            carry /= 10;
+        }
+        if (carry > 0)
+            total.insert(0, std::to_string(carry));
+    }
+
     constexpr float SPRITE_H = 36.0f;
 
     // Invalid-target feedback: a deliberately faint, quick hint that the press
@@ -146,10 +162,12 @@ void BattleState::onEnter()
     m_currentRangeRule = RangeRule{};
     m_session.init({});
     m_floatingText.clear();
-    m_pendingRewardXp = 0;
+    m_pendingRewardXp.clear();
     m_rewardXpAwarded = false;
     m_rewardGold = 0;
-    m_rewardXpEach = 0;
+    m_rewardGoldPending = false;
+    m_rewardXpEach = "0";
+    m_rewardXpPending = false;
     m_rewardDropNames.clear();
     m_rewardDropCounts.clear();
     m_rewardLevelUps.clear();
@@ -312,7 +330,12 @@ void BattleState::onEnter()
                                  .spawnUnitByTemplate = [this](const std::string &templatePath)
                                  { spawnEnemyFromEvent(templatePath); },
                                  .giveRewardXp = [this](int xp)
-                                 { m_pendingRewardXp += xp; },
+                                 {
+                                     if (xp > 0)
+                                         m_pendingRewardXp.push_back(xp);
+                                     else if (xp < 0)
+                                         LOG_ERROR("Battle", "Invalid negative event XP reward: %d", xp);
+                                 },
                                  .playAnimation = [this](const std::string &name)
                                  { m_combatAnimations.enqueue(name); },
                                  .startCutscene = [](const std::string & /*id*/) {},
@@ -364,7 +387,7 @@ void BattleState::openBattleMenu(bool canMove, bool canAttack, bool canWait, Key
     m_battleMenu.showBattleMenu(canMove, canAttack, canWait);
 }
 
-void BattleState::beginUnitWalk(Unit *unit, Vec2i dest, int pathCost, std::function<void()> onComplete)
+void BattleState::beginUnitWalk(Unit *unit, Vec2i dest, bool exhaustMovement, std::function<void()> onComplete)
 {
     // onComplete is the turn state machine's resume point, not an
     // "animation finished" nicety: both callers park themselves in
@@ -385,6 +408,8 @@ void BattleState::beginUnitWalk(Unit *unit, Vec2i dest, int pathCost, std::funct
         MovementCommitSystem::commitMovement(m_session, m_grid, m_battleMap, unit, dest);
     if (!result.valid)
     {
+        LOG_WARN("Battle", "Cannot move %s to (%d,%d): destination or path is no longer valid",
+                 unit->getName().c_str(), dest.x, dest.y);
         if (onComplete)
             onComplete();
         return;
@@ -398,7 +423,10 @@ void BattleState::beginUnitWalk(Unit *unit, Vec2i dest, int pathCost, std::funct
     m_grid.getTile(start).occupied = false;
     unit->setPosition(dest);
     m_grid.getTile(dest).occupied = true;
-    unit->spendMovePoints(pathCost);
+    if (exhaustMovement)
+        unit->exhaustMovement();
+    else
+        unit->spendMovePoints(result.cost);
     m_canUndoLastMove = true;
     m_eventSystem.emit(BattleTriggerType::OnTileEnter);
 
@@ -883,14 +911,17 @@ void BattleState::spawnEnemyFromEvent(const std::string &templatePath)
     }
 
     if (!found)
+    {
+        LOG_ERROR("Battle", "Cannot spawn reinforcement %s: no free spawn tile", templatePath.c_str());
         return;
+    }
 
-    m_grid.getTile(spawnPos).occupied = true;
-    m_session.spawnUnit(UnitSpawn{
-        .unitFilePath = templatePath,
-        .startPos = spawnPos,
-        .team = 2,
-    });
+    if (m_session.spawnUnit(UnitSpawn{
+            .unitFilePath = templatePath,
+            .startPos = spawnPos,
+            .team = 2,
+        }))
+        m_grid.getTile(spawnPos).occupied = true;
 }
 
 void BattleState::onExit()
@@ -1446,17 +1477,17 @@ void BattleState::update(float dt)
 
                 if (plan.wantsToMove)
                 {
-                    const int pathCost = active->getMoveRangeLeft(); // AI always exhausts its whole pool, same as before
-                    beginUnitWalk(active, plan.destination, pathCost,
+                    beginUnitWalk(active, plan.destination, true,
                                   [this, active, plan]()
                                   {
-                                      resolveEnemyAttack(*active, plan.target);
+                                      active->exhaustMovement();
+                                      resolveEnemyAttack(*active, plan);
                                   });
                 }
                 else
                 {
                     active->exhaustMovement();
-                    resolveEnemyAttack(*active, plan.target);
+                    resolveEnemyAttack(*active, plan);
                 }
                 break;
             }
@@ -1509,8 +1540,8 @@ void BattleState::updatePendingBattleEnd()
     {
         m_playerWon = true;
         m_showVictoryOverlay = true;
-        applyVictoryRewards();
         m_eventSystem.emit(BattleTriggerType::OnVictory);
+        applyVictoryRewards();
     }
     else
     {
@@ -1556,8 +1587,11 @@ void BattleState::applyVictoryRewards()
 
     // Currency — one grant per battle, added to the campaign purse.
     const int gold = m_battleDefinition ? m_battleDefinition->rewards.gold : 0;
-    if (gold > 0)
-        ctx.addGold(gold);
+    if (gold > 0 && !ctx.addGold(gold))
+    {
+        ctx.questLog().pendingGold().push_back(gold);
+        m_rewardGoldPending = true;
+    }
     m_rewardGold = gold;
 
     // Drops — one copy per declared gear key, resolved through the catalog.
@@ -1591,9 +1625,16 @@ void BattleState::applyVictoryRewards()
     }
 
     // XP + levels — only surviving player-team units.
-    const int gained = GameConstants::BATTLE_VICTORY_XP + m_pendingRewardXp +
-                       (m_battleDefinition ? m_battleDefinition->rewards.xp : 0);
-    m_rewardXpEach = gained;
+    std::vector<int> rewards{GameConstants::BATTLE_VICTORY_XP};
+    rewards.insert(rewards.end(), m_pendingRewardXp.begin(), m_pendingRewardXp.end());
+    if (m_battleDefinition && m_battleDefinition->rewards.xp > 0)
+        rewards.push_back(m_battleDefinition->rewards.xp);
+    else if (m_battleDefinition && m_battleDefinition->rewards.xp < 0)
+        LOG_ERROR("Battle", "Invalid negative victory XP reward: %d", m_battleDefinition->rewards.xp);
+    m_rewardXpEach = "0";
+    for (int reward : rewards)
+        addXpToDisplay(m_rewardXpEach, reward);
+    m_rewardXpPending = false;
     m_rewardLevelUps.clear();
     for (const Unit &u : m_session.getUnits())
     {
@@ -1602,31 +1643,20 @@ void BattleState::applyVictoryRewards()
         const int rosterId = u.getRosterInstanceId();
         if (rosterId < 0)
             continue;
-        if (RosterUnit *rosterUnit = ctx.roster().findById(rosterId))
+        RosterUnit *rosterUnit = ctx.roster().findById(rosterId);
+        const int previousLevel = rosterUnit ? rosterUnit->level : 0;
+        for (int reward : rewards)
         {
-            // Progression rule: exp accumulates toward the next level on a
-            // linear curve (100 * level). Crossing the threshold levels up
-            // (surplus carries over) and grants one skill point (spent
-            // permanently in the world-map Skills panel to unlock and equip
-            // skills from the progression table).
-            rosterUnit->exp += gained;
-            const int maxLevel = u.getMaxLevel();
-            if (rosterUnit->level < maxLevel)
-            {
-                while (rosterUnit->level < maxLevel &&
-                       rosterUnit->exp >= expNeededForLevel(rosterUnit->level))
-                {
-                    rosterUnit->exp -= expNeededForLevel(rosterUnit->level);
-                    ++rosterUnit->level;
-                    ++rosterUnit->skillPoints;
-                    m_rewardLevelUps.push_back(u.getName());
-                }
-                if (rosterUnit->level >= maxLevel)
-                    rosterUnit->exp = 0;
-            }
+            if (!ctx.grantExperience(rosterId, reward))
+                m_rewardXpPending = true;
+        }
+        if (rosterUnit)
+        {
+            for (int level = previousLevel; level < rosterUnit->level; ++level)
+                m_rewardLevelUps.push_back(u.getName());
         }
     }
-    m_pendingRewardXp = 0;
+    m_pendingRewardXp.clear();
 }
 
 void BattleState::evaluateBattleResult()
@@ -1808,23 +1838,36 @@ void BattleState::advanceToNextUnit()
         return;
 }
 
-void BattleState::resolveEnemyAttack(Unit &unit, Unit *target)
+void BattleState::resolveEnemyAttack(Unit &unit, const EnemyAI::EnemyTurnPlan &plan)
 {
     m_enemyActCommitted = true;
-    if (const SkillData *skill = EnemyAI::chooseOffensiveSkill(unit, target, m_grid, m_battleMap,
-                                                              m_session.getUnitPtrs(), m_skillDB, basicAttackSkill()))
+    Unit *target = plan.target;
+    std::optional<Vec2i> areaCenter = plan.castCenter;
+    const SkillData basicAttack = basicAttackSkill();
+    const SkillData *skill = EnemyAI::revalidatePlannedSkill(plan, unit, m_grid, m_battleMap,
+                                                             m_session.getUnitPtrs(), m_skillDB, basicAttack);
+    if (!skill && plan.action == EnemyAI::EnemyTurnPlan::Action::Automatic)
+    {
+        areaCenter.reset();
+        skill = EnemyAI::chooseOffensiveSkill(unit, target, m_grid, m_battleMap,
+                                               m_session.getUnitPtrs(), m_skillDB, basicAttack);
+    }
+    if (!skill && !plan.skillId.empty())
+        LOG_WARN("Battle", "Enemy skill %s became invalid; falling back to a basic attack", plan.skillId.c_str());
+    if (skill)
     {
         m_attackResolution.pendingSkillId() = skill->id;
         m_pendingTarget = target;
         m_pendingActionLabel = skill->name;
         m_topBattleText = skill->name;
-        m_attackResolution.prepare(&unit, target->getPosition(), target, skill, false);
+        m_attackResolution.prepare(&unit, areaCenter.value_or(target->getPosition()), target, skill, false);
         m_turnState = TurnState::WaitingForAnimation;
         m_attackResolution.beginResolution(&unit, skill, true);
         return;
     }
 
-    const EnemyAttackResult atk = EnemyAI::resolveAttack(unit, target, m_grid, m_battleMap, basicAttackSkill());
+    const EnemyAttackResult atk = EnemyAI::resolveAttack(unit, target, m_grid, m_battleMap,
+                                                        m_session.getUnitPtrs(), basicAttack);
 
     m_pendingResolution = PendingResolution::EnemyAction;
 
@@ -2422,8 +2465,8 @@ void BattleState::renderEndOverlay(bool victory)
     // Victory: summarize what the battle paid out. Rows are built from the
     // reward snapshot captured in applyVictoryRewards().
     std::vector<std::string> rows;
-    rows.push_back("Gold: +" + std::to_string(m_rewardGold));
-    rows.push_back("XP: +" + std::to_string(m_rewardXpEach) + " each");
+    rows.push_back("Gold: +" + std::to_string(m_rewardGold) + (m_rewardGoldPending ? " (pending)" : ""));
+    rows.push_back("XP: +" + m_rewardXpEach + " each" + (m_rewardXpPending ? " (some pending)" : ""));
     for (const std::string &name : m_rewardLevelUps)
         rows.push_back("Lv up: " + name);
     if (!m_rewardLevelUps.empty())

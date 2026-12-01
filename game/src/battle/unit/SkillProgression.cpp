@@ -1,4 +1,5 @@
 #include "battle/unit/SkillProgression.h"
+#include "battle/unit/RecruitmentRules.h"
 
 #include <algorithm>
 #include <array>
@@ -276,6 +277,8 @@ bool SkillProgression::unequip(const std::string &skillId)
 
 bool SkillProgression::isValid() const
 {
+    if (m_promotion != PromotionClass::None && !canPromote(m_baseClass, m_promotion))
+        return false;
     for (const auto &entry : m_levels)
     {
         const auto *skill = findProgressionSkill(entry.first);

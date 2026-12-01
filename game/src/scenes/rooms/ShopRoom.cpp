@@ -163,17 +163,18 @@ void ShopRoom::onConfirmResult(bool confirmed)
     else if (index < m_shop->sellCount())
     {
         const ShopWindow::SellRow &row = m_shop->sellRow(index);
-        if (row.equippedCount == 0 && row.price > 0 && ctx.inventory().remove(row.itemId, 1))
+        if (row.equippedCount == 0 && ctx.sell(row.itemId, row.price))
         {
             const std::string name = row.name;
             const int price = row.price;
-            ctx.addGold(price);
             const std::size_t claimed = ctx.claimPendingRewards();
             m_shop->refresh();
             toast = "Sold " + name + " for " + std::to_string(price) + " gold.";
             if (claimed > 0)
                 toast += " Pending rewards delivered: " + std::to_string(claimed) + ".";
         }
+        else
+            toast = "Sale failed: item unavailable or gold capacity reached.";
     }
 
     if (!toast.empty())

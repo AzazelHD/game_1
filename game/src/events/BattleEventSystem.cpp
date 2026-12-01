@@ -7,6 +7,8 @@ void BattleEventSystem::initialize(const BattleDefinition &definition, Callbacks
     m_events = definition.events;
     m_callbacks = std::move(callbacks);
     m_variables.clear();
+    m_firedOnce.clear();
+    m_turn = 0;
 }
 
 void BattleEventSystem::emit(BattleTriggerType trigger)
