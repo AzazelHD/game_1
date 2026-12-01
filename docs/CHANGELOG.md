@@ -7,6 +7,18 @@ commit date. Use `git show <hash>` for details of committed entries.
 
 ---
 
+## Unreleased — campaign reliability work in progress
+
+- Campaign loads stage and validate state before applying it, including world
+  node, party, equipment, inventory and quest data.
+- Shop purchases no longer spend gold when inventory insertion fails. Rewards
+  that cannot be delivered are saved as pending and retried after selling or
+  returning to the world map.
+- Save files are replaced from a verified temporary file; failed saves or
+  deletions preserve the in-memory queue, and corrupt queues block writes.
+- Automated campaign-loop and save failure regressions run in isolated
+  directories. Interactive and power-loss verification remain open.
+
 ## Unreleased — battle inspection
 
 - Inspecting a battle unit now shows its actual HP, MP, stats and statuses

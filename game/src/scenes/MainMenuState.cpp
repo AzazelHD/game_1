@@ -14,6 +14,7 @@
 #include "scenes/MainMenuState.h"
 #include "settings/SettingsState.h"
 #include "ui/windows/ButtonMenuWindow.h"
+#include "ui/windows/DialogWindow.h"
 #include "ui/ConfirmDialogs.h"
 #include "ui/ActionId.h"
 #include "ui/WindowId.h"
@@ -112,12 +113,22 @@ void MainMenuState::processUIEvents()
     auto events = m_uiManager.drainEvents();
     for (const UIEvent &event : events)
     {
+        if (event.windowId == WindowId::SaveLoadError && event.type == UIEventType::DialogFinished)
+        {
+            m_uiManager.popById(WindowId::SaveLoadError);
+            continue;
+        }
         if (event.windowId == WindowId::SaveListDeleteConfirm && event.type == UIEventType::ConfirmResult)
         {
             m_uiManager.popById(WindowId::SaveListDeleteConfirm);
             if (event.confirmed && m_pendingDeleteSlotIndex >= 0)
             {
-                SaveManager::instance().deleteSave(m_pendingDeleteSlotIndex);
+                if (!SaveManager::instance().deleteSave(m_pendingDeleteSlotIndex))
+                {
+                    auto *dialog = m_uiManager.push<DialogWindow>(WindowId::SaveLoadError);
+                    dialog->setFont(FontManager::instance().get(FontRole::Body));
+                    dialog->start({DialogWindow::Line{.speaker = "Save", .text = "Unable to delete this save."}});
+                }
                 m_pendingDeleteSlotIndex = -1;
                 m_mainMenuItemsDirty = true;
                 if (m_saveListWindow)
@@ -154,6 +165,9 @@ void MainMenuState::processUIEvents()
                         }
                     }
                     m_transitioning = false;
+                    auto *dialog = m_uiManager.push<DialogWindow>(WindowId::SaveLoadError);
+                    dialog->setFont(FontManager::instance().get(FontRole::Body));
+                    dialog->start({DialogWindow::Line{.speaker = "Save", .text = "Unable to load this save. The current campaign was not changed."}});
                 }
                 else if (event.actionId == ActionId::DeleteSave)
                 {
@@ -197,6 +211,9 @@ void MainMenuState::processUIEvents()
                 return;
             }
             m_transitioning = false;
+            auto *dialog = m_uiManager.push<DialogWindow>(WindowId::SaveLoadError);
+            dialog->setFont(FontManager::instance().get(FontRole::Body));
+            dialog->start({DialogWindow::Line{.speaker = "Save", .text = "Unable to load this save. The current campaign was not changed."}});
             break;
         }
         case ActionId::LoadGame:

@@ -62,6 +62,9 @@ public:
     // Serialization (campaign save format v3).
     nlohmann::json toJson() const;
     bool fromJson(const nlohmann::json &j);
+    const std::vector<std::string> &pendingRewards() const { return m_pendingRewards; }
+    void addPendingReward(std::string key) { m_pendingRewards.push_back(std::move(key)); }
+    std::vector<std::string> &pendingRewards() { return m_pendingRewards; }
 
 private:
     void markCompleted(const std::string &id);
@@ -69,4 +72,5 @@ private:
     std::vector<QuestDefinition> m_catalog;
     std::unordered_map<std::string, bool> m_active;
     std::unordered_map<std::string, bool> m_completed;
+    std::vector<std::string> m_pendingRewards;
 };

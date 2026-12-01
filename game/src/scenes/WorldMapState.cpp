@@ -28,6 +28,7 @@
 #include "systems/PartyContext.h"
 #include "scenes/WorldMapState.h"
 #include "world/WorldPathfinding.h"
+#include "world/DefaultWorld.h"
 
 #include <algorithm>
 #include <cmath>
@@ -97,6 +98,13 @@ void WorldMapState::onEnter()
     // required the very controls being explained.
     PartyContext &ctx = PartyContext::instance();
     ctx.ensureInitialized();
+    const std::size_t claimed = ctx.claimPendingRewards();
+    if (claimed > 0)
+    {
+        auto *dialog = m_uiManager.push<DialogWindow>(WindowId::RewardNotice);
+        dialog->setFont(FontManager::instance().get(FontRole::Body));
+        dialog->start({DialogWindow::Line{.speaker = "Rewards", .text = "Pending items delivered: " + std::to_string(claimed) + "."}});
+    }
     if (!ctx.controlsTutorialShown())
     {
         ctx.markControlsTutorialShown();
@@ -204,6 +212,18 @@ void WorldMapState::update(float dt)
     m_uiManager.update(dt);
     processUIEvents();
 
+    if (m_uiManager.empty())
+    {
+        PartyContext &ctx = PartyContext::instance();
+        const std::size_t claimed = ctx.claimPendingRewards();
+        if (claimed > 0)
+        {
+            auto *dialog = m_uiManager.push<DialogWindow>(WindowId::RewardNotice);
+            dialog->setFont(FontManager::instance().get(FontRole::Body));
+            dialog->start({DialogWindow::Line{.speaker = "Rewards", .text = "Pending items delivered: " + std::to_string(claimed) + "."}});
+        }
+    }
+
     if (!m_uiManager.empty())
     {
         updateCamera();
@@ -244,9 +264,9 @@ void WorldMapState::buildDefaultWorld()
     int id = 0;
     const float gridX0 = GameConstants::VIEW_CX - kGridStep;
     const float gridY0 = GameConstants::VIEW_CY - kGridStep;
-    for (int y = 0; y < 3; ++y)
+    for (int y = 0; y < world::kDefaultWorldSide; ++y)
     {
-        for (int x = 0; x < 3; ++x)
+        for (int x = 0; x < world::kDefaultWorldSide; ++x)
         {
             const Vec2f pos{gridX0 + static_cast<float>(x) * kGridStep,
                             gridY0 + static_cast<float>(y) * kGridStep};
@@ -257,15 +277,15 @@ void WorldMapState::buildDefaultWorld()
         }
     }
 
-    for (int y = 0; y < 3; ++y)
+    for (int y = 0; y < world::kDefaultWorldSide; ++y)
     {
-        for (int x = 0; x < 3; ++x)
+        for (int x = 0; x < world::kDefaultWorldSide; ++x)
         {
-            const int from = y * 3 + x;
-            if (x + 1 < 3)
-                m_graph.addUndirectedEdge(from, y * 3 + (x + 1), 1);
-            if (y + 1 < 3)
-                m_graph.addUndirectedEdge(from, (y + 1) * 3 + x, 1);
+            const int from = y * world::kDefaultWorldSide + x;
+            if (x + 1 < world::kDefaultWorldSide)
+                m_graph.addUndirectedEdge(from, y * world::kDefaultWorldSide + (x + 1), 1);
+            if (y + 1 < world::kDefaultWorldSide)
+                m_graph.addUndirectedEdge(from, (y + 1) * world::kDefaultWorldSide + x, 1);
         }
     }
 
@@ -621,6 +641,8 @@ void WorldMapState::completeQuestObjectives(int nodeId, bool victorious)
             text += " Received " + std::to_string(quest.reward.gold) + " gold.";
         if (quest.reward.xp > 0)
             text += " Party gained " + std::to_string(quest.reward.xp) + " XP.";
+        if (!context.questLog().pendingRewards().empty())
+            text += " Some rewards are pending: free inventory space or check missing item data.";
         lines.push_back(DialogWindow::Line{.speaker = "Quest", .text = std::move(text)});
     }
 
@@ -710,6 +732,17 @@ void WorldMapState::processUIEvents()
             continue;
         }
 
+        if (event.windowId == WindowId::SaveLoadError && event.type == UIEventType::DialogFinished)
+        {
+            m_uiManager.popById(WindowId::SaveLoadError);
+            continue;
+        }
+        if (event.windowId == WindowId::RewardNotice && event.type == UIEventType::DialogFinished)
+        {
+            m_uiManager.popById(WindowId::RewardNotice);
+            continue;
+        }
+
         if (event.windowId == WindowId::WorldMapQuestComplete && event.type == UIEventType::DialogFinished)
         {
             m_uiManager.popById(WindowId::WorldMapQuestComplete);
@@ -721,7 +754,12 @@ void WorldMapState::processUIEvents()
             m_uiManager.popById(WindowId::SaveListDeleteConfirm);
             if (event.confirmed && m_pendingDeleteSlotIndex >= 0)
             {
-                SaveManager::instance().deleteSave(m_pendingDeleteSlotIndex);
+                if (!SaveManager::instance().deleteSave(m_pendingDeleteSlotIndex))
+                {
+                    auto *dialog = m_uiManager.push<DialogWindow>(WindowId::SaveLoadError);
+                    dialog->setFont(FontManager::instance().get(FontRole::Body));
+                    dialog->start({DialogWindow::Line{.speaker = "Save", .text = "Unable to delete this save."}});
+                }
                 m_pendingDeleteSlotIndex = -1;
                 if (m_saveListWindow)
                     refreshSaveList();
@@ -756,6 +794,9 @@ void WorldMapState::processUIEvents()
                             return;
                         }
                     }
+                    auto *dialog = m_uiManager.push<DialogWindow>(WindowId::SaveLoadError);
+                    dialog->setFont(FontManager::instance().get(FontRole::Body));
+                    dialog->start({DialogWindow::Line{.speaker = "Save", .text = "Unable to load this save. The current campaign was not changed."}});
                 }
                 else if (event.actionId == ActionId::DeleteSave)
                 {
@@ -795,12 +836,9 @@ void WorldMapState::processUIEvents()
 
                 m_uiManager.popById(WindowId::WorldMap);
                 m_worldMapMenu = nullptr;
-                if (ok)
-                {
-                    auto *dialog = m_uiManager.push<DialogWindow>(WindowId::WorldMapNodeInfo);
-                    dialog->setFont(FontManager::instance().get(FontRole::Body));
-                    dialog->start({DialogWindow::Line{.speaker = "System", .text = "Game saved."}});
-                }
+                auto *dialog = m_uiManager.push<DialogWindow>(WindowId::WorldMapNodeInfo);
+                dialog->setFont(FontManager::instance().get(FontRole::Body));
+                dialog->start({DialogWindow::Line{.speaker = "System", .text = ok ? "Game saved." : "Save failed. Check disk access before trying again."}});
             }
             else if (event.actionId == ActionId::LoadGame)
             {

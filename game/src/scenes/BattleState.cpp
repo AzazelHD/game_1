@@ -1565,21 +1565,14 @@ void BattleState::applyVictoryRewards()
         for (const std::string &key : m_battleDefinition->rewards.items)
         {
             const Gear *gear = ctx.gearCatalog().findByKey(key);
-            if (!gear)
-            {
-                LOG_WARN("Battle", "Reward gear key not in catalog, skipped: %s", key.c_str());
-                continue;
-            }
-            if (!ctx.inventory().add(*gear, 1))
-            {
-                LOG_WARN("Battle", "Inventory full, dropped item lost: %s", key.c_str());
-                continue;
-            }
+            const bool delivered = ctx.receiveReward(key);
+            const std::string rewardName = (gear ? gear->displayName : (key.empty() ? "<empty item key>" : key)) +
+                                           (delivered ? "" : " (pending)");
 
             bool counted = false;
             for (std::size_t i = 0; i < m_rewardDropNames.size(); ++i)
             {
-                if (m_rewardDropNames[i] == gear->displayName)
+                if (m_rewardDropNames[i] == rewardName)
                 {
                     ++m_rewardDropCounts[i];
                     counted = true;
@@ -1588,7 +1581,7 @@ void BattleState::applyVictoryRewards()
             }
             if (!counted)
             {
-                m_rewardDropNames.push_back(gear->displayName);
+                m_rewardDropNames.push_back(rewardName);
                 m_rewardDropCounts.push_back(1);
             }
         }

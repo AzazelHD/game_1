@@ -2,6 +2,7 @@
 
 #include "battle/unit/SkillProgression.h"
 #include "data/UnitLoader.h"
+#include "engine/core/Log.h"
 #include "inventory/Inventory.h"
 #include "systems/PartySystem.h"
 #include "systems/RosterSystem.h"
@@ -12,12 +13,23 @@
 #include <cstdint>
 #include <ctime>
 #include <fstream>
+#include <filesystem>
+#include <limits>
 #include <optional>
 #include <string>
 #include <unordered_map>
 #include <unordered_set>
 #include <utility>
 #include <vector>
+
+#if defined(_WIN32)
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <Windows.h>
+#else
+#include <unistd.h>
+#endif
 
 // Campaign snapshot captured from / restored into PartyContext. Battle
 // snapshots are a separate, richer payload handled by BattleSaveData.
@@ -81,7 +93,7 @@ namespace
         return out;
     }
 
-    bool readWholeFile(const char *path, std::vector<unsigned char> &out)
+    bool readWholeFile(const std::filesystem::path &path, std::vector<unsigned char> &out)
     {
         std::ifstream file(path, std::ios::binary);
         if (!file.is_open())
@@ -97,13 +109,66 @@ namespace
         return true;
     }
 
-    bool writeWholeFile(const char *path, const std::string &bytes)
+    bool writeWholeFile(const std::filesystem::path &path, const std::string &bytes)
     {
         std::ofstream file(path, std::ios::binary | std::ios::trunc);
         if (!file.is_open())
             return false;
         file.write(bytes.data(), static_cast<std::streamsize>(bytes.size()));
+        file.close();
         return static_cast<bool>(file);
+    }
+
+    bool writeAtomically(const std::filesystem::path &path, const std::string &bytes,
+                         bool (*writer)(const std::filesystem::path &, const std::string &))
+    {
+        const auto directory = path.has_parent_path() ? path.parent_path() : std::filesystem::path(".");
+        std::filesystem::path temporary;
+#if defined(_WIN32)
+        wchar_t name[MAX_PATH]{};
+        if (GetTempFileNameW(directory.c_str(), L"trg", 0, name) == 0)
+            return false;
+        temporary = name;
+#else
+        std::string pattern = (directory / "trpg-save-XXXXXX").string();
+        std::vector<char> name(pattern.begin(), pattern.end());
+        name.push_back('\0');
+        const int fd = mkstemp(name.data());
+        if (fd < 0)
+            return false;
+        if (close(fd) != 0)
+        {
+            std::error_code ignored;
+            std::filesystem::remove(name.data(), ignored);
+            return false;
+        }
+        temporary = name.data();
+#endif
+        bool success = writer(temporary, bytes);
+        if (success)
+        {
+            std::vector<unsigned char> written;
+            success = readWholeFile(temporary, written) && written.size() == bytes.size() &&
+                      std::equal(written.begin(), written.end(), bytes.begin(),
+                                 [](unsigned char a, char b) { return a == static_cast<unsigned char>(b); });
+        }
+        if (success)
+        {
+#if defined(_WIN32)
+            success = MoveFileExW(temporary.c_str(), path.c_str(),
+                                  MOVEFILE_REPLACE_EXISTING | MOVEFILE_WRITE_THROUGH) != 0;
+#else
+            std::error_code error;
+            std::filesystem::rename(temporary, path, error);
+            success = !error;
+#endif
+        }
+        if (!success)
+        {
+            std::error_code ignored;
+            std::filesystem::remove(temporary, ignored);
+        }
+        return success;
     }
 
     // ItemId serializer/parser helpers (uint16 -> JSON).
@@ -230,6 +295,7 @@ namespace
     }
 
     bool campaignFromJson(const nlohmann::json &j, CampaignSave &out)
+    try
     {
         if (!j.contains("roster"))
             return false;
@@ -251,7 +317,7 @@ namespace
             u.recruited = entry.value("recruited", true);
             u.exp = entry.value("exp", 0);
             u.level = entry.value("level", 1);
-            if (u.instanceId < 0 || u.templatePath.empty())
+            if (u.instanceId < 0 || u.instanceId == std::numeric_limits<int>::max() || u.templatePath.empty())
                 return false;
 
             u.skillPoints = entry.value("skillPoints", 0);
@@ -288,8 +354,14 @@ namespace
             out.nextInstanceId = std::max(out.nextInstanceId, u.instanceId + 1);
         return true;
     }
+    catch (const nlohmann::json::exception &error)
+    {
+        LOG_ERROR("SaveManager", "Invalid campaign payload: %s", error.what());
+        return false;
+    }
 
     bool battleFromJson(const nlohmann::json &j, CampaignSave &out, nlohmann::json &battleOut)
+    try
     {
         if (!j.contains("roster") || !j.contains("battle"))
             return false;
@@ -309,7 +381,7 @@ namespace
             u.recruited = entry.value("recruited", true);
             u.exp = entry.value("exp", 0);
             u.level = entry.value("level", 1);
-            if (u.instanceId < 0 || u.templatePath.empty())
+            if (u.instanceId < 0 || u.instanceId == std::numeric_limits<int>::max() || u.templatePath.empty())
                 return false;
             u.skillPoints = entry.value("skillPoints", 0);
             rosterSkillsFromJson(entry, u);
@@ -341,6 +413,11 @@ namespace
 
         battleOut = j.at("battle");
         return true;
+    }
+    catch (const nlohmann::json::exception &error)
+    {
+        LOG_ERROR("SaveManager", "Invalid battle payload: %s", error.what());
+        return false;
     }
 
     std::string formatSaveLabel(std::uint64_t timestamp)
@@ -395,7 +472,7 @@ public:
     int latestCampaignSlot() const;
 
     // Removes a save (any kind) from the queue and rewrites user.dat.
-    void deleteSave(int slotIndex);
+    bool deleteSave(int slotIndex);
 
     // ── Campaign save ─────────────────────────────────────────────────────
     // The first-time-tip flags are part of the campaign, so they are written
@@ -425,7 +502,7 @@ public:
 
     // Removes a battle save entry from the queue (called after a battle
     // load has successfully reconstructed the fight).
-    void consumeBattleSave(int slotIndex);
+    bool consumeBattleSave(int slotIndex);
 
     // Returns the index of the battle save, or -1 if none exists.
     int battleSaveSlot() const;
@@ -440,6 +517,7 @@ private:
 
     std::vector<SaveSlotInfo> m_slots;
     bool m_indexLoaded = false;
+    bool m_indexValid = false;
 
     static constexpr int kMaxSlots = 8;
 };
@@ -457,16 +535,34 @@ inline void SaveManager::loadIndex()
     m_indexLoaded = true;
     m_slots.clear();
 
+    std::error_code fileError;
+    const bool exists = std::filesystem::exists(kSaveFilePath, fileError);
+    if (fileError)
+    {
+        LOG_ERROR("SaveManager", "Unable to inspect save file: %s", fileError.message().c_str());
+        return;
+    }
+    if (!exists)
+    {
+        m_indexValid = true;
+        return;
+    }
     std::vector<unsigned char> raw;
     if (!readWholeFile(kSaveFilePath, raw))
+    {
+        LOG_ERROR("SaveManager", "Unable to read save file; writes are disabled");
         return;
+    }
 
     const std::string text = deobfuscate(raw);
     try
     {
         const nlohmann::json j = nlohmann::json::parse(text);
         if (!j.is_object() || !j.contains("entries") || !j.at("entries").is_array())
+        {
+            LOG_ERROR("SaveManager", "Invalid save queue; writes are disabled");
             return;
+        }
 
         for (const nlohmann::json &entry : j.at("entries"))
         {
@@ -480,11 +576,19 @@ inline void SaveManager::loadIndex()
                 info.payload = entry.at("data");
                 m_slots.push_back(std::move(info));
             }
+            else
+            {
+                m_slots.clear();
+                LOG_ERROR("SaveManager", "Invalid save entry; writes are disabled");
+                return;
+            }
         }
+        m_indexValid = true;
     }
-    catch (...)
+    catch (const nlohmann::json::exception &error)
     {
         m_slots.clear();
+        LOG_ERROR("SaveManager", "Invalid save data; writes are disabled: %s", error.what());
     }
 }
 
@@ -517,6 +621,9 @@ inline bool SaveManager::saveCampaign(const RosterSystem &roster, const PartySys
                                       bool controlsTutorialShown, bool battleControlsTutorialShown,
                                       const nlohmann::json &questLogJson)
 {
+    loadIndex();
+    if (!m_indexValid)
+        return false;
     nlohmann::json j;
     j["formatVersion"] = 4;
     j["kind"] = 0;
@@ -577,6 +684,7 @@ inline bool SaveManager::saveCampaign(const RosterSystem &roster, const PartySys
     info.timestamp = now;
     info.payload = std::move(j);
 
+    const auto previousSlots = m_slots;
     m_slots.insert(m_slots.begin(), std::move(info));
     while (static_cast<int>(m_slots.size()) > kMaxSlots)
     {
@@ -587,7 +695,10 @@ inline bool SaveManager::saveCampaign(const RosterSystem &roster, const PartySys
             break;
         m_slots.pop_back();
     }
-    return writeFile();
+    if (writeFile())
+        return true;
+    m_slots = previousSlots;
+    return false;
 }
 
 inline bool SaveManager::loadLatestCampaign(CampaignSave &out) const
@@ -614,6 +725,10 @@ inline bool SaveManager::loadCampaign(int slotIndex, CampaignSave &out) const
 
 inline bool SaveManager::saveBattle(const CampaignSave &campaign, const nlohmann::json &battlePayload)
 {
+    loadIndex();
+    if (!m_indexValid)
+        return false;
+    const auto previousSlots = m_slots;
     // Remove any existing battle save first (single-battle-save model).
     const int existing = battleSaveSlot();
     if (existing >= 0)
@@ -671,7 +786,10 @@ inline bool SaveManager::saveBattle(const CampaignSave &campaign, const nlohmann
     info.payload = std::move(j);
 
     m_slots.insert(m_slots.begin(), std::move(info));
-    return writeFile();
+    if (writeFile())
+        return true;
+    m_slots = previousSlots;
+    return false;
 }
 
 inline bool SaveManager::loadBattle(int slotIndex, CampaignSave &out, nlohmann::json &battleOut) const
@@ -688,20 +806,29 @@ inline bool SaveManager::loadBattle(int slotIndex, CampaignSave &out, nlohmann::
     return false;
 }
 
-inline void SaveManager::consumeBattleSave(int slotIndex)
+inline bool SaveManager::consumeBattleSave(int slotIndex)
 {
-    deleteSave(slotIndex);
+    return deleteSave(slotIndex);
 }
 
-inline void SaveManager::deleteSave(int slotIndex)
+inline bool SaveManager::deleteSave(int slotIndex)
 {
+    loadIndex();
+    if (!m_indexValid)
+        return false;
     auto it = std::find_if(m_slots.begin(), m_slots.end(),
                            [slotIndex](const SaveSlotInfo &s)
                            { return s.slotIndex == slotIndex; });
     if (it == m_slots.end())
-        return;
+        return false;
+    const auto previousSlots = m_slots;
     m_slots.erase(it);
-    (void)writeFile();
+    if (!writeFile())
+    {
+        m_slots = previousSlots;
+        return false;
+    }
+    return true;
 }
 
 inline bool SaveManager::writeFile()
@@ -723,6 +850,7 @@ inline bool SaveManager::writeFile()
 
     const std::string plain = j.dump();
     const std::vector<unsigned char> encoded = obfuscate(plain);
-    return writeWholeFile(kSaveFilePath,
-                          std::string(reinterpret_cast<const char *>(encoded.data()), encoded.size()));
+    return writeAtomically(kSaveFilePath,
+                           std::string(reinterpret_cast<const char *>(encoded.data()), encoded.size()),
+                           writeWholeFile);
 }

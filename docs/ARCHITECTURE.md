@@ -123,7 +123,7 @@ The game owns all domain logic:
 - `SettingsManager`: load/save/apply graphics/audio settings.
 - `UnitLoader`: unit JSON to runtime data.
 - `SkillLoader`: skill JSON to runtime data and directory bulk load.
-- `SaveManager`: campaign saves (format v4: gold, roster, equipment, inventory, EXP, skill progression, quest log) and save-slot listing.
+- `SaveManager`: campaign saves (format v4: gold, roster, equipment, inventory, EXP, skill progression, quest log) and save-slot listing. Writes verify a temporary replacement before changing the save file; an unreadable queue blocks writes.
 - `QuestData` / `QuestLoader`: quest JSON to runtime data.
 - `ShopStock`: shop stock table (`assets/shop/stock.json`).
 - `TavernData`: recruit candidates and lore (`assets/tavern/*.json`).
@@ -154,8 +154,9 @@ The game owns all domain logic:
   and atomic equip/unequip transactions.
 - `PartySystem`: active party subset used in world/battle flows.
 - `PartyContext`: campaign-lifetime owner of roster, party, gold, shared Inventory,
-  and GearCatalog.
-- `QuestLog`: active/completed quest state, persisted in the campaign save.
+  and GearCatalog; stages campaign loads and owns purchase/reward transactions.
+- `QuestLog`: active/completed quest state and undelivered item rewards, persisted
+  in the campaign save.
 - `AudioManager`: owns the SDL mixer, caches loaded effects/music, and exposes
   overlapping one-shot effects and looping music. Master and music volume
   settings apply live. Scenes/controllers should choose semantic cues and call
@@ -171,6 +172,7 @@ The game owns all domain logic:
 
 ### `world/`
 
+- `DefaultWorld`: default grid dimensions and valid node IDs shared by map construction and campaign validation.
 - `WorldGraph`, `WorldPathfinding`: node graph representation and shortest-path traversal.
 
 ## Battle Flow Ownership

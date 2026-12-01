@@ -1,8 +1,13 @@
 #include "systems/PartyContext.h"
 
 #include "data/SaveManager.h"
+#include "engine/core/Log.h"
 #include "inventory/Gear.h"
 #include "inventory/GearCatalog.h"
+#include "world/DefaultWorld.h"
+
+#include <unordered_set>
+#include <limits>
 
 namespace
 {
@@ -40,6 +45,43 @@ PartyContext &PartyContext::instance()
 {
     static PartyContext ctx;
     return ctx;
+}
+
+bool PartyContext::purchase(const ItemDefinition &item, int price)
+{
+    if (price <= 0 || m_gold < price || !m_inventory.add(item, 1))
+        return false;
+    m_gold -= price;
+    return true;
+}
+
+bool PartyContext::receiveReward(const std::string &key)
+{
+    const Gear *gear = m_gearCatalog.findByKey(key);
+    if (gear && m_inventory.add(*gear, 1))
+        return true;
+    m_questLog.addPendingReward(key);
+    LOG_WARN("PartyContext", "Reward deferred (inventory full or unknown item): %s",
+             key.empty() ? "<empty item key>" : key.c_str());
+    return false;
+}
+
+std::size_t PartyContext::claimPendingRewards()
+{
+    auto &pending = m_questLog.pendingRewards();
+    std::size_t count = 0;
+    for (auto it = pending.begin(); it != pending.end();)
+    {
+        const Gear *gear = m_gearCatalog.findByKey(*it);
+        if (gear && m_inventory.add(*gear, 1))
+        {
+            it = pending.erase(it);
+            ++count;
+        }
+        else
+            ++it;
+    }
+    return count;
 }
 
 void PartyContext::ensureInitialized()
@@ -98,34 +140,92 @@ void PartyContext::resetForNewGame()
 
 bool PartyContext::applyCampaign(const CampaignSave &campaign)
 {
-    m_roster.setUnits(campaign.roster);
-    m_gold = campaign.gold;
-
-    if (campaign.partyMemberIds.empty())
-        m_party.ensureDefaultFromRoster(m_roster);
-    else
-        m_party.setMembers(campaign.partyMemberIds);
-
-    m_inventory.clear();
-
+    if (!world::isDefaultWorldNode(campaign.worldNodeId))
+    {
+        LOG_ERROR("PartyContext", "Cannot load campaign: unknown world node %d", campaign.worldNodeId);
+        return false;
+    }
     Inventory loaded;
     if (!loaded.fromJson(campaign.inventoryJson, [this](ItemId itemId) -> const ItemDefinition *
                          { return m_gearCatalog.findItem(itemId); }))
-        return false;
-    m_inventory = std::move(loaded);
-
-    // Restore quest progress. acceptance is rebuilt from the save; if the
-    // save predates quests, open the catalog fresh (accept-all).
-    if (campaign.questLogJson.is_object())
-        m_questLog.fromJson(campaign.questLogJson);
-    else
     {
-        m_questLog.ensureLoaded();
-        m_questLog.acceptAll();
+        LOG_ERROR("PartyContext", "Cannot load campaign: inventory is invalid");
+        return false;
     }
 
-    // First-time tips are campaign-lifetime: take the saved state so a load
-    // never replays the controls tutorial.
+    std::unordered_set<int> rosterIds;
+    for (const RosterUnit &unit : campaign.roster)
+    {
+        if (unit.instanceId < 0 || unit.instanceId == std::numeric_limits<int>::max() ||
+            !rosterIds.insert(unit.instanceId).second)
+        {
+            LOG_ERROR("PartyContext", "Cannot load campaign: invalid or duplicate roster ID %d", unit.instanceId);
+            return false;
+        }
+        for (const auto &id : unit.equippedGear.slots)
+        {
+            if (id && !m_gearCatalog.find(*id))
+            {
+                LOG_ERROR("PartyContext", "Cannot load campaign: unknown equipped item %u", static_cast<unsigned>(*id));
+                return false;
+            }
+        }
+        for (const auto &id : unit.equippedGear.accessories)
+        {
+            if (id && !m_gearCatalog.find(*id))
+            {
+                LOG_ERROR("PartyContext", "Cannot load campaign: unknown equipped item %u", static_cast<unsigned>(*id));
+                return false;
+            }
+        }
+    }
+    std::unordered_set<int> partyIds;
+    for (int id : campaign.partyMemberIds)
+    {
+        if (rosterIds.count(id) == 0 || !partyIds.insert(id).second)
+        {
+            LOG_ERROR("PartyContext", "Cannot load campaign: invalid or duplicate party ID %d", id);
+            return false;
+        }
+    }
+
+    RosterSystem roster;
+    roster.setUnits(campaign.roster);
+    PartySystem party;
+    if (campaign.partyMemberIds.empty())
+        party.ensureDefaultFromRoster(roster);
+    else
+        party.setMembers(campaign.partyMemberIds);
+
+    QuestLog quests = m_questLog;
+    if (campaign.questLogJson.is_object())
+    {
+        if (!quests.fromJson(campaign.questLogJson))
+        {
+            LOG_ERROR("PartyContext", "Cannot load campaign: quest data is invalid");
+            return false;
+        }
+    }
+    else if (campaign.questLogJson.is_null())
+    {
+        if (!quests.fromJson(nlohmann::json::object()))
+        {
+            LOG_ERROR("PartyContext", "Cannot initialize legacy quest data");
+            return false;
+        }
+        quests.acceptAll();
+    }
+    else
+    {
+        LOG_ERROR("PartyContext", "Cannot load campaign: quest data is not an object");
+        return false;
+    }
+
+    m_roster = std::move(roster);
+    m_party = std::move(party);
+    m_inventory = std::move(loaded);
+    m_questLog = std::move(quests);
+    m_gold = campaign.gold;
     restoreTutorialFlags(campaign.controlsTutorialShown, campaign.battleControlsTutorialShown);
 
     m_initialized = true;
@@ -151,12 +251,7 @@ std::vector<QuestDefinition> PartyContext::completeQuestsForNode(int nodeId, boo
 
         // Gear drops — one copy per declared key.
         for (const std::string &key : quest->reward.items)
-        {
-            const Gear *gear = m_gearCatalog.findByKey(key);
-            if (!gear)
-                continue;
-            (void)m_inventory.add(*gear, 1);
-        }
+            receiveReward(key);
     }
 
     // Party XP — shared across the current party (mirrors battle victory).

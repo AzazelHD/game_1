@@ -228,6 +228,7 @@ set(GAME_SOURCES
     src/ui/windows/SkillProgressionWindow.h
     src/ui/windows/UnitDetailWindow.h
     
+    src/world/DefaultWorld.h
     src/world/WorldGraph.h
     src/world/WorldPathfinding.h
     )
@@ -262,6 +263,8 @@ if(BUILD_TESTING)
         src/ui/UnitPortrait.cpp
         src/ui/windows/UnitDetailWindow.cpp
         src/systems/QuestLog.cpp
+        src/systems/PartyContext.cpp
+        src/systems/PartySystem.cpp
         src/data/QuestLoader.cpp
         src/battle/systems/BattleCameraController.cpp
         src/renderer/BattleLayout.cpp
@@ -294,7 +297,9 @@ if(BUILD_TESTING)
             COMMAND_EXPAND_LISTS)
     endif()
     add_test(NAME game_tests COMMAND game_tests)
-    set_tests_properties(game_tests PROPERTIES
+    add_test(NAME game_corrupt_save_test COMMAND game_tests --corrupt-save)
+    add_test(NAME game_campaign_loop_test COMMAND game_tests --campaign-loop)
+    set_tests_properties(game_tests game_corrupt_save_test game_campaign_loop_test PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         ENVIRONMENT "SDL_AUDIO_DRIVER=dummy")
 endif()

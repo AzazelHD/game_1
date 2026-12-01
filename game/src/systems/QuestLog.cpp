@@ -149,15 +149,43 @@ nlohmann::json QuestLog::toJson() const
             completed.push_back(pair.first);
     }
     j["completed"] = std::move(completed);
+    j["pendingRewards"] = m_pendingRewards;
     return j;
 }
 
 bool QuestLog::fromJson(const nlohmann::json &j)
 {
+    if (!j.is_object())
+        return false;
+    for (const char *field : {"active", "completed"})
+    {
+        if (!j.contains(field))
+            continue;
+        if (!j[field].is_array())
+            return false;
+        for (const auto &entry : j[field])
+            if (!entry.is_string() || entry.get_ref<const std::string &>().empty())
+                return false;
+    }
+
+    std::vector<std::string> pendingRewards;
+    if (j.contains("pendingRewards"))
+    {
+        if (!j["pendingRewards"].is_array())
+            return false;
+        for (const auto &entry : j["pendingRewards"])
+        {
+            if (!entry.is_string())
+                return false;
+            pendingRewards.push_back(entry.get<std::string>());
+        }
+    }
+
     ensureLoaded();
 
     m_active.clear();
     m_completed.clear();
+    m_pendingRewards = std::move(pendingRewards);
 
     if (j.contains("active") && j["active"].is_array())
     {

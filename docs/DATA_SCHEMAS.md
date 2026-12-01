@@ -2,6 +2,10 @@
 
 This document describes the current data contracts used by `game_1`.
 
+The save queue is written to a same-directory temporary file before replacing
+`user.dat`. A failed write or deletion leaves the in-memory queue unchanged;
+an unreadable or corrupt queue blocks new writes rather than overwriting it.
+
 ## 1) Unit JSON (`assets/units/*.json`)
 
 Parsed by `UnitLoader` into `UnitData`.
@@ -397,6 +401,12 @@ see §4). `formatVersion` 4 adds each roster unit's progression fields —
 `skills` (learned levels + equipped sets, see §SkillProgression). Legacy saves
 (v1–v3) load with the template's base class, zero skill points, and nothing
 learned.
+
+The optional `questLog.pendingRewards` array stores gear catalog keys for
+quest or battle rewards that could not be delivered. Missing means no pending
+rewards for older saves. Invalid entries reject the campaign load. Once space
+is available, rewards are delivered on the world map or after selling an item;
+unknown keys remain pending and are logged rather than discarded.
 Still at `formatVersion` 4, the campaign payload also carries the two
 first-time-tip flags `controlsTutorialShown` and `battleControlsTutorialShown`
 (booleans). They are campaign-lifetime, so `PartyContext::applyCampaign`

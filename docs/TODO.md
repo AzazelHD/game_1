@@ -21,6 +21,12 @@
 - [ ] Exercise campaign save/load and quest rewards end to end; decide whether
       battle save/resume should be exposed. Battle save functions exist, but
       no battle save/load flow currently calls them.
+- [ ] Manually verify full-inventory purchases, pending battle/quest rewards,
+      failed saves/deletions and loading from both menus. The automated isolated
+      campaign-loop test covers quest completion, deferred rewards and save/load;
+      it is not an interactive playthrough.
+- [ ] Refresh the shared installed engine package before using the standard
+      Release preset; the current package predates the camera API in the game.
 - [ ] Balance turn costs, AI movement and target choice, and skill/MP costs.
       An enemy currently exhausts movement even if it stays put, so a no-attack
       turn is charged as movement rather than a pure wait; decide whether that

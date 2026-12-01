@@ -147,17 +147,16 @@ void ShopRoom::onConfirmResult(bool confirmed)
         if (index < m_shop->buyCount())
         {
             const ShopWindow::BuyRow &row = m_shop->buyRow(index);
-            if (row.gear && row.price > 0 && ctx.spendGold(row.price))
+            if (row.gear && ctx.purchase(*row.gear, row.price))
             {
                 const std::string name = row.gear->displayName;
                 const int price = row.price;
-                ctx.inventory().add(*row.gear, 1);
                 m_shop->refresh();
                 toast = "Purchased " + name + " for " + std::to_string(price) + " gold.";
             }
             else
             {
-                toast = "Not enough gold.";
+                toast = row.price > ctx.gold() ? "Not enough gold." : "Purchase failed: inventory full or item unavailable.";
             }
         }
     }
@@ -169,8 +168,11 @@ void ShopRoom::onConfirmResult(bool confirmed)
             const std::string name = row.name;
             const int price = row.price;
             ctx.addGold(price);
+            const std::size_t claimed = ctx.claimPendingRewards();
             m_shop->refresh();
             toast = "Sold " + name + " for " + std::to_string(price) + " gold.";
+            if (claimed > 0)
+                toast += " Pending rewards delivered: " + std::to_string(claimed) + ".";
         }
     }
 

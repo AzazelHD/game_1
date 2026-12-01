@@ -19,6 +19,8 @@ enum class WindowId
     MainMenu,
     SaveList,
     SaveListDeleteConfirm,
+    SaveLoadError,
+    RewardNotice,
 
     // Party
     PartyInspect,

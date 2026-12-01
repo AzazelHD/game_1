@@ -4,17 +4,21 @@
 #include "battle/map/Grid.h"
 #include "battle/unit/Unit.h"
 #include "data/SkillLoader.h"
+#include "data/SaveManager.h"
+#include "data/UnitLoader.h"
 #include "engine/renderer/Camera.h"
 #include "inventory/GearCategory.h"
 #include "inventory/GearCatalog.h"
 #include "renderer/BattleLayout.h"
 #include "systems/AudioManager.h"
 #include "systems/QuestLog.h"
+#include "systems/PartyContext.h"
 #include "ui/UIKeyRepeat.h"
 #include "ui/UITheme.h"
 #include "ui/UnitPortrait.h"
 #include "ui/windows/UnitDetailWindow.h"
 #include "engine/renderer/Renderer.h"
+#include "world/WorldPathfinding.h"
 
 #include <SDL3/SDL.h>
 #include <SDL3_ttf/SDL_ttf.h>
@@ -26,6 +30,9 @@
 #include <iostream>
 #include <memory>
 #include <stdexcept>
+#include <string>
+#include <unordered_set>
+#include <vector>
 
 namespace
 {
@@ -69,6 +76,404 @@ namespace
         inconsistent["active"].push_back("first_watch");
         require(restored.fromJson(inconsistent), "inconsistent quest save failed to load");
         require(!restored.isActive("first_watch"), "completed quest remained active on load");
+    }
+
+    void testFailedCampaignLoadIsAtomic()
+    {
+        PartyContext &ctx = PartyContext::instance();
+        ctx.ensureInitialized();
+        ctx.resetForNewGame();
+        ctx.setGold(777);
+        const auto beforeUnits = ctx.roster().units();
+        const auto beforeParty = ctx.party().memberIds();
+        const auto beforeInventory = ctx.inventory().toJson();
+        const auto beforeQuests = ctx.questLog().toJson();
+
+        CampaignSave bad;
+        bad.gold = 1234;
+        RosterUnit incoming;
+        incoming.instanceId = 9001;
+        incoming.templatePath = "assets/units/aria.json";
+        bad.roster.push_back(incoming);
+        bad.partyMemberIds = {9001};
+        bad.inventoryJson = {
+            {"capacity", 65536},
+            {"stacks", nlohmann::json::array({
+                           nlohmann::json{{"itemId", 65535u}, {"quantity", 1u}}})}};
+        require(!ctx.applyCampaign(bad), "invalid inventory unexpectedly loaded");
+        require(ctx.gold() == 777, "failed campaign load changed gold");
+        require(ctx.roster().units().size() == beforeUnits.size() &&
+                    ctx.roster().units().front().instanceId == beforeUnits.front().instanceId,
+                "failed campaign load changed roster");
+        require(ctx.party().memberIds() == beforeParty, "failed campaign load changed party");
+        require(ctx.inventory().toJson() == beforeInventory, "failed campaign load changed inventory");
+        require(ctx.questLog().toJson() == beforeQuests, "failed campaign load changed quests");
+
+        bad.inventoryJson = {{"capacity", 1u},
+                             {"stacks", nlohmann::json::array({
+                                            nlohmann::json{{"itemId", 1u}, {"quantity", 2u}}})}};
+        require(!ctx.applyCampaign(bad), "campaign accepted over-capacity inventory");
+        require(ctx.gold() == 777 && ctx.inventory().toJson() == beforeInventory,
+                "over-capacity load changed campaign");
+        bad.inventoryJson = beforeInventory;
+        bad.roster.push_back(incoming);
+        require(!ctx.applyCampaign(bad), "campaign accepted duplicate roster member");
+        require(ctx.gold() == 777 && ctx.party().memberIds() == beforeParty,
+                "duplicate roster load changed campaign");
+        bad.roster.pop_back();
+        bad.partyMemberIds = {9001, 9002};
+        require(!ctx.applyCampaign(bad), "campaign accepted unknown party member");
+        require(ctx.gold() == 777 && ctx.party().memberIds() == beforeParty,
+                "invalid party load changed campaign");
+        bad.partyMemberIds = {9001, 9001};
+        require(!ctx.applyCampaign(bad), "campaign accepted duplicate party member");
+        require(ctx.gold() == 777 && ctx.inventory().toJson() == beforeInventory,
+                "duplicate party load changed campaign");
+        bad.partyMemberIds = {9001};
+        bad.roster.front().equippedGear.slots[0] = 65535;
+        require(!ctx.applyCampaign(bad), "campaign accepted unknown equipment");
+        require(ctx.gold() == 777 && ctx.inventory().toJson() == beforeInventory,
+                "unknown equipment load changed campaign");
+        bad.roster.front().equippedGear.slots[0].reset();
+        bad.worldNodeId = 99;
+        require(!ctx.applyCampaign(bad), "campaign accepted an unknown world node");
+        require(ctx.gold() == 777 && ctx.party().memberIds() == beforeParty,
+                "unknown world node changed campaign");
+        bad.worldNodeId = 4;
+        bad.questLogJson = {{"active", "invalid"}};
+        require(!ctx.applyCampaign(bad), "campaign accepted malformed active quests");
+        require(ctx.gold() == 777 && ctx.questLog().toJson() == beforeQuests,
+                "malformed quest load changed campaign");
+        bad.questLogJson = nlohmann::json::array();
+        require(!ctx.applyCampaign(bad), "campaign accepted non-object quest data");
+        require(!ctx.completeQuestsForNode(2, true).empty(), "could not set prior quest state");
+        require(!ctx.receiveReward("missing_legacy_test_item"), "unknown item unexpectedly delivered");
+        bad.questLogJson = nullptr;
+        require(ctx.applyCampaign(bad), "valid campaign failed to load");
+        require(ctx.gold() == 1234 && ctx.roster().units().size() == 1 &&
+                    ctx.party().memberIds() == std::vector<int>{9001},
+                "valid campaign was not applied");
+        require(ctx.questLog().isActive("first_watch") && !ctx.questLog().isCompleted("first_watch") &&
+                    ctx.questLog().pendingRewards().empty(),
+                "legacy campaign inherited the previous campaign's quest state");
+        ctx.resetForNewGame();
+    }
+
+    void testPurchaseIsAtomic()
+    {
+        PartyContext &ctx = PartyContext::instance();
+        ctx.ensureInitialized();
+        ctx.inventory() = Inventory(1);
+        const ItemDefinition *item = ctx.gearCatalog().findItem(1);
+        require(item != nullptr, "missing starter item");
+        require(ctx.inventory().add(*item, 1), "could not fill test inventory");
+        ctx.setGold(100);
+        require(!ctx.purchase(*item, 50), "full inventory accepted purchase");
+        require(ctx.gold() == 100 && ctx.inventory().quantity(item->id) == 1,
+                "failed purchase changed gold or inventory");
+        require(ctx.inventory().remove(item->id, 1), "could not clear test inventory");
+        require(!ctx.purchase(*item, 101), "purchase exceeded available gold");
+        require(ctx.gold() == 100 && ctx.inventory().quantity(item->id) == 0,
+                "unaffordable purchase changed gold or inventory");
+        require(ctx.purchase(*item, 50), "affordable purchase failed");
+        require(ctx.gold() == 50 && ctx.inventory().quantity(item->id) == 1,
+                "purchase did not transfer gold and item exactly once");
+        ctx.inventory() = Inventory();
+        ctx.resetForNewGame();
+    }
+
+    void testMalformedCampaignPayloadIsRejected()
+    {
+        CampaignSave result;
+        const nlohmann::json bad = {
+            {"roster", nlohmann::json::array({{{"instanceId", "not-an-integer"},
+                                                {"templatePath", "assets/units/aria.json"}}})}};
+        require(!campaignFromJson(bad, result), "malformed campaign payload was accepted");
+        nlohmann::json battle = bad;
+        battle["battle"] = nlohmann::json::object();
+        nlohmann::json payload;
+        require(!battleFromJson(battle, result, payload), "malformed battle payload was accepted");
+        const nlohmann::json exhausted = {
+            {"roster", nlohmann::json::array({{{"instanceId", std::numeric_limits<int>::max()},
+                                                {"templatePath", "assets/units/aria.json"}}})}};
+        require(!campaignFromJson(exhausted, result), "campaign accepted exhausted roster ID");
+    }
+
+    void testFailedSavePreservesQueue()
+    {
+        namespace fs = std::filesystem;
+        const auto oldDirectory = fs::current_path();
+        const auto name = "trpg-save-test-" +
+                          std::to_string(std::chrono::steady_clock::now().time_since_epoch().count());
+        const auto directory = fs::temp_directory_path() / name;
+        require(fs::create_directory(directory), "could not create isolated save test directory");
+        fs::current_path(directory);
+        SaveManager &saves = SaveManager::instance();
+        saves.loadIndex();
+        fs::create_directory(directory / "user.dat");
+        const auto oldSize = saves.slots().size();
+        RosterSystem roster;
+        PartySystem party;
+        Inventory inventory;
+        const bool ok = saves.saveCampaign(roster, party, inventory, 4, 100, false, false);
+        const auto newSize = saves.slots().size();
+
+        fs::remove(directory / "user.dat");
+        require(saves.saveCampaign(roster, party, inventory, 4, 100, false, false),
+                "isolated valid save failed");
+        const int slot = saves.latestCampaignSlot();
+#if defined(_WIN32)
+        const auto savePath = directory / "user.dat";
+        require(SetFileAttributesW(savePath.c_str(), FILE_ATTRIBUTE_READONLY) != 0,
+                "could not protect isolated save");
+        saves.deleteSave(slot);
+        const bool deletePreserved = saves.latestCampaignSlot() == slot;
+        require(SetFileAttributesW(savePath.c_str(), FILE_ATTRIBUTE_NORMAL) != 0,
+                "could not unprotect isolated save");
+#endif
+        CampaignSave loaded;
+        const bool persisted = saves.loadCampaign(slot, loaded) && loaded.gold == 100;
+        const bool deleted = saves.deleteSave(slot);
+        fs::current_path(oldDirectory);
+        fs::remove(directory / "user.dat");
+        fs::remove(directory);
+        require(!ok, "save into directory unexpectedly succeeded");
+        require(newSize == oldSize, "failed save changed the in-memory save queue");
+        require(persisted && deleted, "isolated save could not be loaded or deleted");
+#if defined(_WIN32)
+        require(deletePreserved, "failed save deletion changed the queue");
+#endif
+    }
+
+    void testDeferredRewardRoundTrip()
+    {
+        PartyContext &ctx = PartyContext::instance();
+        ctx.resetForNewGame();
+        ctx.inventory() = Inventory(1);
+        const ItemDefinition *item = ctx.gearCatalog().findItem(1);
+        require(item != nullptr && ctx.inventory().add(*item, 1), "could not fill reward inventory");
+        require(!ctx.receiveReward("starter_sword"), "full inventory accepted reward");
+        require(ctx.questLog().pendingRewards().size() == 1, "full inventory lost the reward");
+        const auto saved = ctx.questLog().toJson();
+        QuestLog restored;
+        require(restored.fromJson(saved) && restored.pendingRewards().size() == 1,
+                "pending reward did not survive serialization");
+        auto malformed = saved;
+        malformed["pendingRewards"] = nlohmann::json::array({1});
+        require(!restored.fromJson(malformed), "malformed pending reward was accepted");
+        require(restored.pendingRewards().size() == 1, "invalid pending reward replaced prior state");
+        require(ctx.inventory().remove(item->id, 1), "could not free reward space");
+        require(ctx.claimPendingRewards() == 1 && ctx.inventory().quantity(item->id) == 1,
+                "pending reward was not delivered");
+        require(ctx.claimPendingRewards() == 0 && ctx.questLog().pendingRewards().empty(),
+                "pending reward was delivered twice");
+        require(!ctx.receiveReward("missing_test_reward"), "missing reward unexpectedly delivered");
+        require(!ctx.receiveReward("starter_shield"), "full inventory accepted second reward");
+        require(ctx.inventory().remove(item->id, 1), "could not free space for queued reward");
+        require(ctx.claimPendingRewards() == 1 && ctx.inventory().quantity(2) == 1,
+                "known reward behind unknown reward was not delivered");
+        require(ctx.questLog().pendingRewards() == std::vector<std::string>{"missing_test_reward"},
+                "unknown reward was lost or known reward was duplicated");
+        require(!ctx.receiveReward(""), "empty reward unexpectedly delivered");
+        QuestLog invalidKeyRestored;
+        require(invalidKeyRestored.fromJson(ctx.questLog().toJson()) &&
+                    invalidKeyRestored.pendingRewards().size() == 2,
+                "unknown empty reward prevented campaign reload");
+        ctx.inventory() = Inventory();
+        ctx.resetForNewGame();
+    }
+
+    void testInterruptedSavePreservesFile()
+    {
+        namespace fs = std::filesystem;
+        const auto directory = fs::temp_directory_path() /
+                               ("trpg-save-atomic-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        require(fs::create_directory(directory), "could not create isolated atomic save directory");
+        const auto path = directory / "user.dat";
+        {
+            std::ofstream original(path, std::ios::binary);
+            original << "old-save";
+        }
+        const bool ok = writeAtomically(path, "new-save",
+                                         [](const fs::path &output, const std::string &)
+                                         {
+                                             std::ofstream partial(output, std::ios::binary | std::ios::trunc);
+                                             partial << "partial";
+                                             return false;
+                                         });
+        const bool incompleteOk = writeAtomically(path, "new-save",
+                                                   [](const fs::path &output, const std::string &)
+                                                   {
+                                                       std::ofstream partial(output, std::ios::binary | std::ios::trunc);
+                                                       partial << "partial";
+                                                       return true;
+                                                   });
+        std::ifstream saved(path, std::ios::binary);
+        const std::string contents((std::istreambuf_iterator<char>(saved)), std::istreambuf_iterator<char>());
+        saved.close();
+        fs::remove(path);
+        fs::remove(directory);
+        require(!ok && !incompleteOk && contents == "old-save",
+                "interrupted or incomplete save damaged the previous file");
+    }
+
+    void testCorruptSaveIsNotOverwritten()
+    {
+        namespace fs = std::filesystem;
+        const auto oldDirectory = fs::current_path();
+        const auto directory = fs::temp_directory_path() /
+                               ("trpg-save-corrupt-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        require(fs::create_directory(directory), "could not create isolated corrupt save directory");
+        fs::current_path(directory);
+        {
+            std::ofstream file("user.dat", std::ios::binary);
+            file << "corrupt-save";
+        }
+        SaveManager &saves = SaveManager::instance();
+        saves.loadIndex();
+        const bool ok = saves.saveCampaign(RosterSystem{}, PartySystem{}, Inventory{}, 4, 100, false, false);
+        std::ifstream file("user.dat", std::ios::binary);
+        const std::string contents((std::istreambuf_iterator<char>(file)), std::istreambuf_iterator<char>());
+        file.close();
+        fs::current_path(oldDirectory);
+#if defined(_DEBUG)
+        if (std::FILE *log = engine_log::latestRunFile())
+            std::fclose(log);
+        fs::remove(directory / "latest_debug_run.txt");
+#endif
+        fs::remove(directory / "user.dat");
+        fs::remove(directory);
+        require(!ok && contents == "corrupt-save", "corrupt save was overwritten");
+    }
+
+    void testCampaignRewardSaveLoad()
+    {
+        namespace fs = std::filesystem;
+        const auto oldDirectory = fs::current_path();
+        const auto directory = fs::temp_directory_path() /
+                               ("trpg-campaign-loop-" + std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        require(fs::create_directory(directory), "could not create isolated campaign directory");
+        fs::create_directories(directory / "assets" / "quests");
+        const auto questFile = directory / "assets" / "quests" / "reward.json";
+        {
+            std::ofstream fixture(questFile);
+            fixture << R"({"id":"reward_test","title":"Reward test","objective":{"type":"victory","nodeId":2},"reward":{"gold":80,"xp":20,"items":["starter_sword","starter_shield","unknown_item"]},"unlocks":[7]})";
+        }
+        fs::current_path(directory);
+        PartyContext &ctx = PartyContext::instance();
+        ctx.ensureInitialized();
+        ctx.inventory() = Inventory(1);
+        const ItemDefinition *sword = ctx.gearCatalog().findItem(1);
+        require(sword && ctx.inventory().add(*sword, 1), "could not fill campaign inventory");
+        const int beforeGold = ctx.gold();
+        const int beforeXp = ctx.roster().units().front().exp;
+        require(!ctx.questLog().isNodeUnlocked(7), "quest gate started unlocked");
+        require(ctx.completeQuestsForNode(2, false).empty(), "defeat completed victory quest");
+        require(ctx.completeQuestsForNode(2, true).size() == 1, "victory did not complete quest");
+        require(ctx.questLog().isNodeUnlocked(7), "quest gate did not unlock");
+        require(ctx.gold() == beforeGold + 80 && ctx.roster().units().front().exp == beforeXp + 20,
+                "quest gold or XP not awarded once");
+        require(ctx.completeQuestsForNode(2, true).empty() && ctx.gold() == beforeGold + 80,
+                "repeated victory awarded quest twice");
+        require(ctx.questLog().pendingRewards().size() == 3, "quest rewards were lost");
+        SaveManager &saves = SaveManager::instance();
+        require(saves.saveCampaign(ctx.roster(), ctx.party(), ctx.inventory(), 2, ctx.gold(),
+                                   false, false, ctx.questLog().toJson()),
+                "campaign loop save failed");
+        std::vector<unsigned char> bytes;
+        require(readWholeFile("user.dat", bytes), "could not read campaign save");
+        const auto saved = nlohmann::json::parse(deobfuscate(bytes));
+        CampaignSave campaign;
+        require(campaignFromJson(saved.at("entries").at(0).at("data"), campaign),
+                "could not parse campaign save");
+        ctx.resetForNewGame();
+        require(ctx.applyCampaign(campaign), "could not restore campaign");
+        require(ctx.questLog().isCompleted("reward_test") && ctx.questLog().isNodeUnlocked(7) &&
+                    ctx.questLog().pendingRewards().size() == 3 && ctx.gold() == beforeGold + 80,
+                "campaign state was not preserved");
+        require(ctx.inventory().remove(1, 1) && ctx.claimPendingRewards() == 1 &&
+                    ctx.inventory().quantity(1) == 1, "first pending reward was not delivered");
+        require(ctx.inventory().remove(1, 1) && ctx.claimPendingRewards() == 1 &&
+                    ctx.inventory().quantity(2) == 1, "second pending reward was not delivered");
+        require(ctx.questLog().pendingRewards() == std::vector<std::string>{"unknown_item"} &&
+                    ctx.claimPendingRewards() == 0,
+                "unknown reward was lost or duplicated");
+        fs::current_path(oldDirectory);
+#if defined(_DEBUG)
+        if (std::FILE *log = engine_log::latestRunFile())
+            std::fclose(log);
+        fs::remove(directory / "latest_debug_run.txt");
+#endif
+        fs::remove(directory / "user.dat");
+        fs::remove(questFile);
+        fs::remove(directory / "assets" / "quests");
+        fs::remove(directory / "assets");
+        fs::remove(directory);
+    }
+
+    void testSkillPointTransactions()
+    {
+        SkillProgression skills(BaseClass::Scout, PromotionClass::None);
+        int points = 4;
+        require(skills.learnOrUpgrade("slash", points) && points == 3,
+                "learning a skill spent the wrong number of points");
+        require(skills.learnOrUpgrade("slash", points) && points == 2,
+                "upgrading a skill spent the wrong number of points");
+        require(skills.learnOrUpgrade("slash", points) && points == 0 &&
+                    skills.levelOf("slash") == 3,
+                "maximum skill level did not consume its full point cost");
+        require(!skills.learnOrUpgrade("slash", points) && points == 0 &&
+                    skills.levelOf("slash") == 3,
+                "upgrading a maxed skill changed progression");
+        require(!skills.learnOrUpgrade("fireball", points) && points == 0 &&
+                    !skills.isLearned("fireball"),
+                "an unaffordable skill changed progression");
+    }
+
+    void testSkillEquipmentLimit()
+    {
+        SkillProgression skills(BaseClass::Scout, PromotionClass::None);
+        int points = 6;
+        for (const char *id : {"slash", "fireball", "valor", "sunder", "venom_strike", "thunder_jolt"})
+            require(skills.learnOrUpgrade(id, points), "failed to learn a skill for the equip test");
+        for (const char *id : {"slash", "fireball", "valor", "sunder", "venom_strike"})
+            require(skills.equip(id), "failed to equip a learned skill");
+        require(!skills.equip("thunder_jolt") && !skills.isEquipped("thunder_jolt"),
+                "equipping beyond the active skill limit succeeded");
+        require(skills.unequip("fireball") && skills.equip("thunder_jolt"),
+                "freeing an active slot did not allow another skill");
+        require(skills.isLearned("fireball") && !skills.isEquipped("fireball"),
+                "unequipping a skill removed permanent learning");
+    }
+
+    void testShippedUnitSkillReferences()
+    {
+        const auto skills = SkillLoader::loadAll("assets/skills");
+        const auto units = UnitLoader::loadAll("assets/units");
+        require(!skills.empty() && !units.empty(), "shipped unit or skill catalog was empty");
+        std::unordered_set<std::string> ids;
+        for (const auto &skill : skills)
+            ids.insert(skill.id);
+        for (const auto &unit : units)
+            for (const auto &skillId : unit.skillIds)
+                require(ids.count(skillId) != 0,
+                        ("unit '" + unit.name + "' references missing skill '" + skillId + "'").c_str());
+    }
+
+    void testWorldPathUsesCheapestRoute()
+    {
+        world::WorldGraph graph;
+        for (int id = 0; id < 5; ++id)
+            graph.addNode(id, Vec2f{});
+        graph.addUndirectedEdge(0, 1, 10);
+        graph.addUndirectedEdge(0, 2, 1);
+        graph.addUndirectedEdge(2, 1, 1);
+        graph.addUndirectedEdge(1, 3, 1);
+        graph.addUndirectedEdge(2, 3, 20);
+        require(world::shortestPath(graph, 0, 3) == std::vector<int>{0, 2, 1, 3},
+                "world route did not use the least-cost path");
+        require(world::shortestPath(graph, 0, 4).empty(),
+                "world route reached a disconnected node");
     }
 
     void testCamera()
@@ -678,12 +1083,32 @@ namespace
     }
 }
 
-int main()
+int main(int argc, char **argv)
 {
     try
     {
+        if (argc == 2 && std::string(argv[1]) == "--corrupt-save")
+        {
+            testCorruptSaveIsNotOverwritten();
+            return 0;
+        }
+        if (argc == 2 && std::string(argv[1]) == "--campaign-loop")
+        {
+            testCampaignRewardSaveLoad();
+            return 0;
+        }
         testRepeat();
         testQuests();
+        testFailedCampaignLoadIsAtomic();
+        testPurchaseIsAtomic();
+        testMalformedCampaignPayloadIsRejected();
+        testFailedSavePreservesQueue();
+        testDeferredRewardRoundTrip();
+        testInterruptedSavePreservesFile();
+        testSkillPointTransactions();
+        testSkillEquipmentLimit();
+        testShippedUnitSkillReferences();
+        testWorldPathUsesCheapestRoute();
         testCamera();
         testTargetSelectionPan();
         testSmallMapCamera();

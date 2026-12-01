@@ -57,6 +57,9 @@ public:
         m_gold -= amount;
         return true;
     }
+    bool purchase(const ItemDefinition &item, int price);
+    bool receiveReward(const std::string &key);
+    std::size_t claimPendingRewards();
 
     // Completes any active quest gated on nodeId (victory or arrival) and
     // applies its rewards (gold, gear drops, party XP) to this campaign.
