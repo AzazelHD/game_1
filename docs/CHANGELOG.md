@@ -9,6 +9,9 @@ commit date. Use `git show <hash>` for details of committed entries.
 
 ## Unreleased — enemy skills work in progress
 
+- Offensive skills can heal the affected target or the caster after a hit;
+  defeated recipients are not revived. The AI accounts for capped healing
+  when evaluating these skills.
 - The floating combat HUD shows upcoming turns and labels its full move+action
   estimate. Autoplay now shares enemy planning and animated skill playback;
   basic-attack deaths of non-player units emit the death event once.
@@ -34,7 +37,7 @@ commit date. Use `git show <hash>` for details of committed entries.
   identity, and revalidate before execution; an invalid skill falls back to a
   legal basic attack or ends the turn. Combined healing and beneficial buff
   effects are scored together, including area and all-unit casts; other mixed
-  offensive/supportive effects remain unsupported.
+  offensive/supportive combinations other than healing need further review.
 - Pure debuff skills no longer deal unintended damage during shared combat
   resolution. Targets that die during playback are skipped, and each target
   killed by a multi-target attack emits one death event; lethal damage does not

@@ -17,7 +17,7 @@
       clear that future actions are estimated at full move+action cost.
 - [ ] Manually check the turn preview's readability and placement in combat.
 - [ ] Finish verifying enemy skill selection and tactical use in-game;
-      mixed offensive/supportive effects remain open.
+      mixed offensive healing is supported, while other mixed effects need review.
 - [ ] Decide whether consumable items should be usable in battle; if so, add
       the inventory action, targeting, turn cost, and persistence.
 - [ ] Exercise campaign save/load and quest rewards end to end; decide whether

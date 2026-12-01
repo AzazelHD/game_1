@@ -30,6 +30,19 @@ namespace
         const CombatResult result = CombatSystem::preview(ctx);
         if (skill_effects::hasEffect(skill, SkillEffectType::Ko))
             return static_cast<std::int64_t>(defender.getCurrentHp()) * static_cast<int>(result.hitChance);
+        std::int64_t healing = 0;
+        if (skill.healRecipient == HealRecipient::Target &&
+            skill_effects::hasEffect(skill, SkillEffectType::Heal))
+        {
+            int hpAfter = defender.getCurrentHp();
+            if (skill_effects::hasEffect(skill, SkillEffectType::Damage))
+                hpAfter = result.absorbed ? hpAfter + std::min(result.damage, defender.getMaxHp() - hpAfter)
+                                          : std::max(0, hpAfter - result.damage);
+            if (hpAfter > 0)
+                healing = static_cast<std::int64_t>(
+                              std::min(skill_effects::computeHealAmount(ctx), defender.getMaxHp() - hpAfter)) *
+                          static_cast<int>(result.hitChance);
+        }
         if (!skill_effects::hasEffect(skill, SkillEffectType::Damage))
         {
             int chance = 0;
@@ -41,13 +54,13 @@ namespace
                     (status.turns > defender.statusTurns(status.type) ||
                      (statusInfo(status.type).stacks && status.damagePerTick > 0)))
                     chance = std::max(chance, std::clamp(status.chance, 0, 100));
-            return static_cast<std::int64_t>(result.hitChance) * chance / 100;
+            return static_cast<std::int64_t>(result.hitChance) * chance / 100 - healing;
         }
         const int effective = result.absorbed
                                   ? std::min(result.damage, defender.getMaxHp() - defender.getCurrentHp())
                                   : std::min(result.damage, defender.getCurrentHp());
         const std::int64_t damage = static_cast<std::int64_t>(effective) * static_cast<int>(result.hitChance);
-        std::int64_t score = result.absorbed ? -damage : damage;
+        std::int64_t score = (result.absorbed ? -damage : damage) - healing;
         if (!result.absorbed && result.damage >= defender.getCurrentHp())
             return score;
         const int hitChance = static_cast<int>(result.hitChance);
@@ -79,12 +92,25 @@ namespace
                                      Vec2i center, const Grid &grid, const BattleMap &battleMap,
                                      const std::vector<Unit *> &units)
     {
+        const bool healsCaster = skill.healRecipient == HealRecipient::Caster &&
+                                 skill_effects::hasEffect(skill, SkillEffectType::Heal);
+        const auto expectedCasterHealing = [&](const Unit &affected)
+        {
+            HitContext ctx = CombatSystem::hitContextFor(skill, caster, affected);
+            CombatSystem::applyTileBonuses(ctx, battleMap);
+            return static_cast<std::int64_t>(skill_effects::computeHealAmount(ctx)) *
+                   static_cast<int>(CombatSystem::preview(ctx).hitChance);
+        };
+        const std::int64_t healingLimit =
+            static_cast<std::int64_t>(caster.getMaxHp() - caster.getCurrentHp()) * 100;
         if (!skill.targetsAll() && skill.area <= 0)
-            return offensiveTargetScore(caster, target, skill, battleMap);
+            return offensiveTargetScore(caster, target, skill, battleMap) +
+                   (healsCaster ? std::min(healingLimit, expectedCasterHealing(target)) : 0);
         const RangeRule rule = skill.toRangeRuleFor(caster.getAtkRange(), caster.getJump());
         const auto tiles = skill.targetsAll() ? std::unordered_set<Vec2i, Vec2iHash>{}
                                              : AttackRange::computeSplashTiles(grid, battleMap, center, rule);
         std::int64_t score = 0;
+        std::int64_t casterHealing = 0;
         for (const Unit *affected : units)
         {
             if (!affected || affected->isDead() ||
@@ -93,8 +119,10 @@ namespace
                 continue;
             const auto value = offensiveTargetScore(caster, *affected, skill, battleMap);
             score += affected->getTeam() == caster.getTeam() ? -value : value;
+            if (healsCaster)
+                casterHealing = std::min(healingLimit, casterHealing + expectedCasterHealing(*affected));
         }
-        return score;
+        return score + casterHealing;
     }
 
     bool usefulBuff(const SkillData &skill, const Unit &affected)
@@ -764,8 +792,7 @@ const SkillData *EnemyAI::chooseOffensiveSkill(const Unit &unit, const Unit *tar
             skill_effects::isSupportive(skill) ||
             (!skill_effects::hasEffect(skill, SkillEffectType::Damage) &&
              !skill_effects::hasEffect(skill, SkillEffectType::Ko) && !pureDebuff) ||
-            (pureDebuff && (skill_effects::hasEffect(skill, SkillEffectType::Heal) ||
-                            skill_effects::hasEffect(skill, SkillEffectType::Buff) ||
+            (pureDebuff && (skill_effects::hasEffect(skill, SkillEffectType::Buff) ||
                             (!skill.statKey.empty() && skill.statAmount > 0) ||
                             std::any_of(skill.statuses.begin(), skill.statuses.end(),
                                         [](const StatusEffectApply &status) { return !statusInfo(status.type).harmful; }))) ||

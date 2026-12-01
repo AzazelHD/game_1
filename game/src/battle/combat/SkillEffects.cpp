@@ -54,7 +54,8 @@ namespace skill_effects
         const bool supportive = hasEffect(skill, SkillEffectType::Heal) ||
                                 hasEffect(skill, SkillEffectType::Buff);
         const bool offensive = hasEffect(skill, SkillEffectType::Damage) ||
-                               hasEffect(skill, SkillEffectType::Debuff);
+                               hasEffect(skill, SkillEffectType::Debuff) ||
+                               hasEffect(skill, SkillEffectType::Ko);
         return supportive && !offensive;
     }
 

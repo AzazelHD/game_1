@@ -253,6 +253,7 @@ exposes only the primitives (`Renderer::getOutputSize`, `setWorldBufferSize`,
 1. Full smoke and regression test pass needs manual execution (see "Manual verify" items in `TODO.md`).
 2. Combat VFX uses placeholder visuals (`CombatAnimationSystem` + `CombatVfxLibrary`); real sprite art is pending.
 3. Enemy skill planning and playback need interactive verification; mixed
-   offensive/supportive effects are unsupported.
+   offensive healing supports target or caster recipients, but other mixed
+   offensive/supportive combinations need further review.
 4. The game-side audio backend exists, but authored sounds and gameplay cues
    remain to be integrated.

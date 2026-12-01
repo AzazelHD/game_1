@@ -1564,6 +1564,19 @@ namespace
         require(areaPlan.castCenter && *areaPlan.castCenter != debuffTarget.getPosition() &&
                     *areaPlan.castCenter != debuffAlly.getPosition(),
                 "enemy failed to find a safe area debuff center");
+
+        sunder.area = 0;
+        sunder.effectTypes.push_back(SkillEffectType::Heal);
+        sunder.basePower = 5;
+        skills[sunder.id] = sunder;
+        debuffTarget.setCurrentHp(1);
+        require(!EnemyAI::chooseOffensiveSkill(debuffer, &debuffTarget, grid, map, debuffUnits, skills, basic),
+                "enemy ignored healing an opposing target");
+        sunder.healRecipient = HealRecipient::Caster;
+        skills[sunder.id] = sunder;
+        debuffer.setCurrentHp(1);
+        require(EnemyAI::chooseOffensiveSkill(debuffer, &debuffTarget, grid, map, debuffUnits, skills, basic),
+                "enemy ignored useful caster healing");
     }
 
     void testEnemyTargetTieDoesNotDependOnUnitOrder()
@@ -2564,6 +2577,86 @@ namespace
         require(player->isDead() && secondVictim->isDead() && deaths == 2 &&
                     ctx.pendingResolution == BattleState::PendingResolution::None && state.checkDefeat(),
                 "multi-target KO did not report each death exactly once");
+
+        {
+            namespace fs = std::filesystem;
+            const fs::path skillFile = fs::temp_directory_path() /
+                                       ("trpg-mixed-skill-" +
+                                        std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
+            struct RemoveSkillFixture
+            {
+                fs::path path;
+                ~RemoveSkillFixture() { std::error_code error; fs::remove(path, error); }
+            } cleanup{skillFile};
+            auto &testSkills = const_cast<std::unordered_map<std::string, SkillData> &>(ctx.skillDB);
+            const auto runMixed = [&](const char *recipient, int power, bool miss)
+            {
+                nlohmann::json definition = {{"id", "test_mixed"}, {"name", "Mixed"},
+                                             {"basePower", power}, {"range", 3}, {"neverMiss", !miss},
+                                             {"effectTypes", {"damage", "heal"}},
+                                             {"healRecipient", recipient}};
+                {
+                    std::ofstream output(skillFile);
+                    output << definition;
+                    require(output.good(), "could not write mixed skill fixture");
+                }
+                testSkills.insert_or_assign("test_mixed", SkillLoader::load(skillFile.string()));
+                const SkillData &mixed = testSkills.at("test_mixed");
+                ctx.session.init({UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{0, 0}, .team = 2},
+                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0}, .team = 0},
+                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 0}, .team = 0}});
+                Unit *caster = ctx.session.getUnitPtrs()[0];
+                Unit *target = ctx.session.getUnitPtrs()[1];
+                caster->setCurrentHp(1);
+                target->setCurrentHp(10);
+                target->applyStatMod(StatKind::Defense, 100, 3);
+                if (miss)
+                    target->applyStatMod(StatKind::Evasion, 1000, 3);
+                ctx.pendingActor = caster;
+                menu.attackResolution.pendingSkillId() = mixed.id;
+                menu.attackResolution.prepare(caster, target->getPosition(), target, &mixed, false);
+                menu.attackResolution.beginResolution(caster, &mixed, true);
+                for (int i = 0; i < 10 && ctx.pendingResolution != BattleState::PendingResolution::None; ++i)
+                    menu.attackResolution.processNextResult();
+                return std::pair{caster->getCurrentHp(), target->getCurrentHp()};
+            };
+            require(runMixed("target", 0, false) == std::pair{1, 13}, "mixed skill did not heal its target after damage");
+            require(runMixed("caster", 0, false) == std::pair{4, 10}, "mixed skill did not heal its caster after damage");
+            require(runMixed("caster", 0, true) == std::pair{1, 10}, "mixed skill healed on a miss");
+            require(runMixed("target", 10000, false).second == 0, "mixed skill revived its defeated target");
+            const auto lethalCaster = runMixed("caster", 10000, false);
+            require(lethalCaster.first > 1 && lethalCaster.second == 0, "lethal hit did not heal its caster");
+            runMixed("caster", 0, false);
+            SkillData &areaMixed = testSkills.at("test_mixed");
+            areaMixed.area = 1;
+            ctx.session.init({UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{0, 0}, .team = 2},
+                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0}, .team = 0},
+                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 0}, .team = 0}});
+            Unit *areaCaster = ctx.session.getUnitPtrs()[0];
+            Unit *firstTarget = ctx.session.getUnitPtrs()[1];
+            Unit *secondTarget = ctx.session.getUnitPtrs()[2];
+            areaCaster->setCurrentHp(1);
+            firstTarget->applyStatMod(StatKind::Defense, 100, 3);
+            secondTarget->applyStatMod(StatKind::Defense, 100, 3);
+            ctx.pendingActor = areaCaster;
+            menu.attackResolution.pendingSkillId() = areaMixed.id;
+            menu.attackResolution.prepare(areaCaster, secondTarget->getPosition(), secondTarget, &areaMixed, false);
+            menu.attackResolution.beginResolution(areaCaster, &areaMixed, true);
+            for (int i = 0; i < 20 && ctx.pendingResolution != BattleState::PendingResolution::None; ++i)
+                menu.attackResolution.processNextResult();
+            require(areaCaster->getCurrentHp() == 7, "area mixed skill did not heal once per hit");
+            bool rejected = false;
+            try
+            {
+                runMixed("invalid", 0, false);
+            }
+            catch (const std::exception &)
+            {
+                rejected = true;
+            }
+            require(rejected, "invalid healing recipient was accepted");
+            testSkills.erase("test_mixed");
+        }
         state.onExit();
 
         namespace fs = std::filesystem;

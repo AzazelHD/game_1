@@ -113,6 +113,12 @@ Parsed by `SkillLoader` into `SkillData`.
   - A skill may declare several; `ko` is fatal and takes precedence over
     `damage`. Skills with **no** `damage` effect show `---` as their damage
     readout in the battle preview.
+- `healRecipient` (`"target"` or `"caster"`, default: `"target"`) — healing
+  on an offensive skill occurs after each successful hit. It cannot revive a
+  defeated recipient. `"caster"` requires `heal` and an offensive effect;
+  pure support skills heal their affected targets. Each affected unit in an
+  area or global cast triggers healing separately, capped by maximum HP.
+  Invalid values are rejected when loading.
 - `visualOnHit` (string **or** object, default: absent = no animation) — a named
   combat animation played on each target that the skill connects to, **before**
   the skill's consequence is applied. The target stays alive and on screen for

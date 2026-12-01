@@ -102,6 +102,7 @@ private:
     // free of BattleState's nested context type.
     void applySupportiveOutcome(const PendingHitResult &entry, const SkillData &skill);
     void applyOffensiveOutcome(const PendingHitResult &entry, const SkillData *skill);
+    void applyHealing(const PendingHitResult &entry, Unit &recipient);
     void applyStatusRiders(const PendingHitResult &entry, const SkillData &skill);
 
     // Hands playback to the next target after the standard beat.

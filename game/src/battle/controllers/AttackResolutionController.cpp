@@ -251,14 +251,7 @@ void AttackResolutionController::applySupportiveOutcome(const PendingHitResult &
     const char *casterName = entry.hitCtx.attacker ? entry.hitCtx.attacker->getName().c_str() : "?";
 
     if (skill_effects::hasEffect(skill, SkillEffectType::Heal))
-    {
-        const int heal = skill_effects::computeHealAmount(entry.hitCtx);
-        entry.target->heal(heal);
-        ctx.floatingText.enqueue("+" + std::to_string(heal), entry.target->getPosition(),
-                                 Color{120, 255, 140, 255});
-        ctx.combatAnimations.enqueue("heal", entry.target->getPosition());
-        LOG_INFO("Battle", "%s heals %s for %d HP", casterName, entry.target->getName().c_str(), heal);
-    }
+        applyHealing(entry, *entry.target);
 
     // Flat stat mods (statKey) apply a number; status-based buffs (e.g.
     // Barrier / Attack Up) ride on the `statuses` array below.
@@ -277,6 +270,21 @@ void AttackResolutionController::applySupportiveOutcome(const PendingHitResult &
 
     if (!skill.statuses.empty())
         applyStatusRiders(entry, skill);
+}
+
+void AttackResolutionController::applyHealing(const PendingHitResult &entry, Unit &recipient)
+{
+    if (recipient.isDead())
+        return;
+    BattleState::AttackResolutionContext ctx = m_owner.makeAttackResolutionContext();
+    const int heal = skill_effects::computeHealAmount(entry.hitCtx);
+    recipient.heal(heal);
+    ctx.floatingText.enqueue("+" + std::to_string(heal), recipient.getPosition(),
+                             Color{120, 255, 140, 255});
+    ctx.combatAnimations.enqueue("heal", recipient.getPosition());
+    LOG_INFO("Battle", "%s heals %s for %d HP",
+             entry.hitCtx.attacker ? entry.hitCtx.attacker->getName().c_str() : "?",
+             recipient.getName().c_str(), heal);
 }
 
 void AttackResolutionController::applyOffensiveOutcome(const PendingHitResult &entry,
@@ -301,6 +309,9 @@ void AttackResolutionController::applyOffensiveOutcome(const PendingHitResult &e
         if (entry.target->isDead())
             ++m_pendingDeaths;
         LOG_INFO("Battle", "%s is KO'd by %s", entry.target->getName().c_str(), casterName);
+        if (skill_effects::hasEffect(*skill, SkillEffectType::Heal) &&
+            skill->healRecipient == HealRecipient::Caster && ctx.pendingActor)
+            applyHealing(entry, *ctx.pendingActor);
         return;
     }
 
@@ -316,6 +327,12 @@ void AttackResolutionController::applyOffensiveOutcome(const PendingHitResult &e
                  entry.target->getName().c_str(), entry.result.damage);
     }
 
+    if (skill && skill_effects::hasEffect(*skill, SkillEffectType::Heal))
+    {
+        Unit *recipient = skill->healRecipient == HealRecipient::Caster ? ctx.pendingActor : entry.target;
+        if (recipient)
+            applyHealing(entry, *recipient);
+    }
     if (entry.target->isDead())
         return;
 

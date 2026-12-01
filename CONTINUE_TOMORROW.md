@@ -123,7 +123,7 @@ end-to-end behavior. In particular:
    also reject a stale area center or a target that has moved out of the
    affected area. Equivalent offensive skills select the same ID when their
    authored order changes. Extend
-   and verify unsupported mixed effects and edge cases without changing RNG state.
+   and verify remaining mixed effects and edge cases without changing RNG state.
 3. Single-target healing and buffs, immediate area healing/buffs and global
    all-unit healing/buffs are planned. Multi-target support scores net
    allied versus hostile benefit, including beneficial healing riders.
@@ -134,8 +134,9 @@ end-to-end behavior. In particular:
    the offensive utility and friendly-fire rules; their selection is tested,
    with headless area and global playback tests. Combined healing and
    beneficial buffs are scored together for single, area, and global targets;
-   a headless area cast covers their shared playback. Mixed offensive and
-   supportive effects remain unsupported.
+   a headless area cast covers their shared playback. Offensive healing can
+   heal each affected target or the caster after a successful hit; recipients
+   are not revived. Other mixed offensive/supportive combinations need review.
    Decide and document appropriate utility
    and target legality using existing player semantics; test useful healing,
    no-op avoidance, friendly fire, global effects and mixed-team splash.
@@ -195,6 +196,11 @@ passed 5/5; the game executable, Release, ASan and visual checks were not
 repeated. After the full-slot display, turn preview, and autoplay changes,
 the Debug and isolated Release game and test targets built, and both CTest
 suites passed 5/5. These runs do not replace interactive checks.
+
+After adding mixed offensive healing, the Debug test target and isolated
+Release game and test targets built; both CTest suites passed 5/5. Tests cover
+target and caster healing, misses, lethal hits, per-hit area healing, invalid
+recipient values, and AI selection. No interactive playthrough was performed.
 
 The ordinary game Release preset previously used stale shared installed engine
 headers. Do not overwrite the shared install to conceal that problem. This

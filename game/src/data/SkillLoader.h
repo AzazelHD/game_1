@@ -28,6 +28,12 @@ enum class SkillEffectType
     Ko,
 };
 
+enum class HealRecipient
+{
+    Target,
+    Caster,
+};
+
 // A visual played on each target once the skill has connected, before the
 // skill's consequence lands. This is the hook future skill animations hang
 // off: a curse that needs its own flourish, a charge-up before a buff, a
@@ -75,6 +81,7 @@ struct SkillData
     int area = 0;                             // AoE radius (0 = single target)
     int mpCost = 0;                           // MP required to use
     std::vector<SkillEffectType> effectTypes; // "damage", "heal", "buff", "debuff", "ko"
+    HealRecipient healRecipient = HealRecipient::Target;
     // Per skill level above 1, adds this much to basePower. Only meaningful
     // for damage/heal skills; the skill's learned level comes from
     // SkillProgression (player units) — units without progression (enemies)

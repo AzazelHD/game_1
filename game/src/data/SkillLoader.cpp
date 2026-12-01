@@ -128,6 +128,19 @@ SkillData SkillLoader::load(const std::string &filePath)
         skill.effectTypes.push_back(SkillEffectType::Damage);
     }
 
+    const std::string healRecipient = j.value("healRecipient", "target");
+    if (healRecipient == "caster")
+    {
+        const auto has = [&](SkillEffectType type)
+        { return std::find(skill.effectTypes.begin(), skill.effectTypes.end(), type) != skill.effectTypes.end(); };
+        if (!has(SkillEffectType::Heal) ||
+            !(has(SkillEffectType::Damage) || has(SkillEffectType::Debuff) || has(SkillEffectType::Ko)))
+            throw std::runtime_error("Caster healing requires an offensive healing skill: " + filePath);
+        skill.healRecipient = HealRecipient::Caster;
+    }
+    else if (healRecipient != "target")
+        throw std::runtime_error("Invalid heal recipient in skill: " + filePath);
+
     return skill;
 }
 
