@@ -18,7 +18,7 @@ and assets as authoritative over older aspirational plans.
   campaign checkpoint plus progression/loadout work in progress.
 - Branch `checkpoint-major-3-enemy-skills` is based on `6d290c2`; commit
   `ca369ef` contains the first partial enemy-skills implementation and
-  `1c7b2a8` is a later in-progress checkpoint. Inspect
+  `e06f0dc` includes later in-progress reliability and enemy work. Inspect
   `git status` and `git log` first for subsequent work.
 - The engine repository is separate and has its own uncommitted audit work;
   do not stage, overwrite, or revert it as part of game checkpoints.
@@ -53,9 +53,14 @@ skills on import, avoiding stale equipped abilities. The progression window has
 descriptions, active-slot information, innate indicators and scrolling. Tests
 cover invalid saves and two builds surviving disk save/load into actual
 `BattleSession`-created units from their real templates.
-The saved level-two Slash is also checked in the combat hit context; a
-separate headless playback test checks level-two Heal's preview, effect, and
-MP cost.
+The saved level-two Slash is also checked in the combat hit context. A
+headless integration test saves and reloads an equipped level-two Heal, then
+checks its availability, uncapped preview, actual healing, and MP cost in
+battle. A separate headless integration test drives the actual skill window through
+SDL input and `UIManager`: it covers learn confirmation and cancellation,
+held-key repeats, auto-equipping, equip/unequip, active-slot limits, and close
+events. This does not verify rendering, scrolling, or a full interactive
+playthrough.
 
 Preserve the current class-restricted rules, authored one- and three-level
 skills, costs, auto-equip behavior, existing investments and innate abilities;

@@ -20,9 +20,12 @@
 #include "battle/systems/MovementCommitSystem.h"
 #include "scenes/BattleState.h"
 #include "engine/core/App.h"
+#include "engine/input/Input.h"
 #include "ui/UIKeyRepeat.h"
+#include "ui/UIManager.h"
 #include "ui/UITheme.h"
 #include "ui/UnitPortrait.h"
+#include "ui/windows/SkillProgressionWindow.h"
 #include "ui/windows/UnitDetailWindow.h"
 #include "engine/renderer/Renderer.h"
 #include "world/WorldPathfinding.h"
@@ -2232,6 +2235,85 @@ namespace
     void testEnemySkillPlayback()
     {
         App app("Battle integration test", 1280, 720);
+        {
+            RosterUnit unit;
+            unit.instanceId = 9910;
+            unit.templatePath = "assets/units/soldier.json";
+            unit.baseClass = BaseClass::Soldier;
+            unit.skillPoints = 3;
+            unit.skills.setClass(BaseClass::Soldier, PromotionClass::None);
+            RosterSystem roster;
+            roster.setUnits({unit});
+            UIManager ui;
+            ui.push<SkillProgressionWindow>(WindowId::PartySkills, *roster.findById(9910), roster);
+            require(ui.hasBlockingWindow(), "skill window did not block input below it");
+            auto press = [&ui](SDL_Scancode code, bool repeat = false)
+            {
+                SDL_Event event{};
+                event.type = SDL_EVENT_KEY_DOWN;
+                event.key.scancode = code;
+                require(SDL_PushEvent(&event), "could not queue skill window input");
+                Input &input = Input::instance();
+                require(input.pollEvents(), "unexpected quit while testing skill input");
+                ui.update(0.016f);
+                ui.handleInput(input);
+                if (repeat)
+                {
+                    event.key.repeat = true;
+                    require(SDL_PushEvent(&event), "could not queue repeated skill input");
+                    require(input.pollEvents(), "unexpected quit during repeated skill input");
+                    ui.update(0.5f);
+                    ui.handleInput(input);
+                }
+                event.type = SDL_EVENT_KEY_UP;
+                require(SDL_PushEvent(&event), "could not release skill window input");
+                require(input.pollEvents(), "unexpected quit while releasing skill input");
+                ui.update(0.016f);
+                ui.handleInput(input);
+            };
+            press(SDL_SCANCODE_RETURN, true);
+            require(roster.findById(9910)->skillPoints == 3 &&
+                        roster.findById(9910)->skills.levelOf("slash") == 0,
+                    "opening skill confirmation spent points");
+            press(SDL_SCANCODE_ESCAPE);
+            require(ui.drainEvents().empty(), "canceling skill confirmation closed the window");
+            press(SDL_SCANCODE_RETURN);
+            require(roster.findById(9910)->skillPoints == 3,
+                    "skill confirmation was not canceled");
+            press(SDL_SCANCODE_RETURN);
+            require(roster.findById(9910)->skillPoints == 2 &&
+                        roster.findById(9910)->skills.levelOf("slash") == 1 &&
+                        roster.findById(9910)->skills.isEquipped("slash"),
+                    "confirming a skill did not spend once and auto-equip");
+            press(SDL_SCANCODE_TAB);
+            press(SDL_SCANCODE_RETURN);
+            require(!roster.findById(9910)->skills.isEquipped("slash"),
+                    "skill equip mode did not unequip the selected skill");
+            press(SDL_SCANCODE_RETURN);
+            require(roster.findById(9910)->skills.isEquipped("slash") &&
+                        roster.findById(9910)->skillPoints == 2,
+                    "skill equip mode changed points or failed to re-equip");
+            press(SDL_SCANCODE_ESCAPE);
+            require(ui.drainEvents().size() == 1, "closing skill window did not emit a UI event");
+
+            ui.clear();
+            RosterUnit *scout = roster.findById(9910);
+            scout->baseClass = BaseClass::Scout;
+            scout->skills = SkillProgression(BaseClass::Scout, PromotionClass::None);
+            int points = 6;
+            for (const char *id : {"slash", "fireball", "valor", "sunder", "venom_strike", "thunder_jolt"})
+                require(scout->skills.learnOrUpgrade(id, points), "could not prepare skill equip limit test");
+            for (const char *id : {"slash", "fireball", "valor", "sunder", "venom_strike"})
+                require(scout->skills.equip(id), "could not fill skill equip slots");
+            ui.push<SkillProgressionWindow>(WindowId::PartySkills, *scout, roster);
+            press(SDL_SCANCODE_TAB);
+            for (int i = 0; i < 5; ++i)
+                press(SDL_SCANCODE_DOWN);
+            press(SDL_SCANCODE_RETURN);
+            require(!scout->skills.isEquipped("thunder_jolt") &&
+                        scout->skills.equippedActive().size() == 5,
+                    "skill window allowed equipping past the active-slot limit");
+        }
         StateMachine<Scene> machine;
         BattleState state(machine, App::getRenderer(),
                           BattleRequest{.mapPath = "assets/maps/1v1_test.tmj"}, {});
@@ -3121,6 +3203,59 @@ namespace
         require(party.claimPendingRewards() == 2 && roster->level == 3 && roster->exp == 70 &&
                     roster->skillPoints == 2 && party.claimPendingRewards() == 0,
                 "saved battle experience was not claimed exactly once");
+        require(roster->skills.learnOrUpgrade("heal", roster->skillPoints) &&
+                    roster->skills.learnOrUpgrade("heal", roster->skillPoints) &&
+                    roster->skills.equip("heal"),
+                "could not prepare saved combat loadout");
+        const int allyRosterId = party.roster().units().at(1).instanceId;
+        RosterUnit *savedAlly = party.roster().findById(allyRosterId);
+        require(savedAlly != nullptr, "missing ally for saved combat loadout");
+        savedAlly->level = 10;
+        require(saves.saveCampaign(party.roster(), party.party(), party.inventory(), 4, party.gold(),
+                                   true, true, party.questLog().toJson()) &&
+                    saves.loadLatestCampaign(saved),
+                "could not save combat loadout");
+        party.resetForNewGame();
+        require(party.applyCampaign(saved), "could not reload combat loadout");
+        roster = party.roster().findById(rosterId);
+        savedAlly = party.roster().findById(allyRosterId);
+        require(roster && savedAlly && roster->skills.levelOf("heal") == 2 &&
+                    roster->skills.isEquipped("heal"),
+                "saved combat loadout did not survive reload");
+        fs::current_path(saveFixture.original);
+        BattleState loadoutBattle(machine, App::getRenderer(),
+                                  BattleRequest{.mapPath = "assets/maps/1v1_test.tmj"}, {});
+        loadoutBattle.onEnter();
+        auto loadoutCtx = loadoutBattle.makeAttackResolutionContext();
+        auto loadoutMenu = loadoutBattle.makeMenuContext();
+        loadoutCtx.session.init({UnitSpawn{.unitFilePath = roster->templatePath, .startPos = Vec2i{0, 0},
+                                           .team = 0, .rosterInstanceId = rosterId},
+                                 UnitSpawn{.unitFilePath = savedAlly->templatePath, .startPos = Vec2i{1, 0},
+                                           .team = 0, .rosterInstanceId = allyRosterId},
+                                 UnitSpawn{.unitFilePath = "assets/units/soldier.json",
+                                           .startPos = Vec2i{2, 0}, .team = 2}});
+        Unit *savedCaster = loadoutCtx.session.getUnitPtrs()[0];
+        Unit *savedTarget = loadoutCtx.session.getUnitPtrs()[1];
+        const auto savedHeal = loadoutCtx.skillDB.find("heal");
+        require(savedHeal != loadoutCtx.skillDB.end() &&
+                    std::count(savedCaster->getSkillIds().begin(), savedCaster->getSkillIds().end(), "heal") == 1,
+                "reloaded equipped heal was not available in battle");
+        const HitContext savedPreview = loadoutBattle.makeHitContext(savedCaster, savedTarget, &savedHeal->second);
+        require(savedPreview.basePower == 14 && savedTarget->getMaxHp() > 15 + savedCaster->getMagic(),
+                "reloaded skill level did not reach an uncapped battle preview");
+        savedTarget->setCurrentHp(1);
+        const int savedMp = savedCaster->getCurrentMp();
+        loadoutCtx.pendingActor = savedCaster;
+        loadoutMenu.attackResolution.pendingSkillId() = savedHeal->first;
+        loadoutMenu.attackResolution.prepare(savedCaster, savedTarget->getPosition(), savedTarget,
+                                            &savedHeal->second, false);
+        loadoutMenu.attackResolution.beginResolution(savedCaster, &savedHeal->second, true);
+        loadoutMenu.attackResolution.processNextResult();
+        loadoutMenu.attackResolution.processNextResult();
+        require(savedTarget->getCurrentHp() == 15 + savedCaster->getMagic() &&
+                    savedCaster->getCurrentMp() == savedMp - 3,
+                "saved skill level or MP cost was not applied in battle resolution");
+        loadoutBattle.onExit();
     }
 
     void testBattleInspectionShowsLiveState()
