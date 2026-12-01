@@ -14,14 +14,17 @@
 #include "systems/RosterSystem.h"
 #include "ui/ActionId.h"
 #include "ui/UITheme.h"
+#include "ui/kit/PanelKit.h"
 
 #include <algorithm>
+#include <exception>
 
 namespace
 {
     constexpr float kPanelW = GameConstants::VIEW_W - 80.0f;
     constexpr float kPanelH = GameConstants::VIEW_H - 64.0f;
     constexpr float kLineH = 30.0f;
+    constexpr int kVisibleRows = 10;
 
     const Color kLearnedColor{0, 255, 0, 255};
     const Color kEquippedColor{255, 200, 60, 255};
@@ -38,6 +41,15 @@ SkillProgressionWindow::SkillProgressionWindow(WindowId id, const RosterUnit &un
     m_name = unit.customName.empty() ? loadUnitDisplayName(unit.templatePath) : unit.customName;
     if (m_name.empty())
         m_name = "Unit";
+    try
+    {
+        m_innateSkills = UnitLoader::load(unit.templatePath).skillIds;
+        m_templateLoaded = true;
+    }
+    catch (const std::exception &error)
+    {
+        LOG_WARN("Skills", "Cannot load innate skills for %s: %s", unit.templatePath.c_str(), error.what());
+    }
     rebuildRows();
 }
 
@@ -176,6 +188,8 @@ void SkillProgressionWindow::handleInput(const Input &input)
             emit(UIEvent{.type = UIEventType::ActionCanceled, .windowId = id(), .actionId = ActionId::Close});
         }
     }
+    m_scroll = PanelKit::scrollToKeepVisible(m_scroll, m_focus.getSelectedIndex(),
+                                             kVisibleRows, static_cast<int>(m_skills.size()));
 }
 
 void SkillProgressionWindow::update(float dt)
@@ -218,12 +232,16 @@ void SkillProgressionWindow::render(Renderer *renderer) const
 
     renderer->renderTextInRect(m_font,
                                toString(m_baseClass) + std::string("   Lv ") + std::to_string(level) +
-                                   "   " + std::to_string(points) + " skill point(s)   Mode: " + modeText,
+                                   "   " + std::to_string(points) + " skill point(s)   Mode: " + modeText +
+                                   "   Active slots: " + std::to_string(unit ? unit->skills.equippedActive().size() : 0) +
+                                   "/" + std::to_string(unit ? unit->skills.activeEquipLimit() : 0),
                                Rectf{contentX, contentY + 40.0f, contentW, 26.0f},
                                UITheme::Info, HorizontalAlign::Left, VerticalAlign::Middle, false, false, false);
 
     float rowY = contentY + 82.0f;
-    for (std::size_t index = 0; index < m_skills.size(); ++index)
+    const std::size_t first = static_cast<std::size_t>(m_scroll);
+    const std::size_t end = std::min(m_skills.size(), first + static_cast<std::size_t>(kVisibleRows));
+    for (std::size_t index = first; index < end; ++index)
     {
         const ProgressionSkillDefinition &skill = *m_skills[index];
         const bool selected = (static_cast<int>(index) == m_focus.getSelectedIndex());
@@ -304,6 +322,18 @@ void SkillProgressionWindow::render(Renderer *renderer) const
     }
 
     const float bannerY = panelY + kPanelH - outer.bottom - 82.0f;
+    const int selected = m_focus.getSelectedIndex();
+    if (selected >= 0 && selected < static_cast<int>(m_skills.size()))
+    {
+        const auto &skill = *m_skills[static_cast<std::size_t>(selected)];
+        const bool innate = std::find(m_innateSkills.begin(), m_innateSkills.end(), skill.id) != m_innateSkills.end();
+        const std::string source = !m_templateLoaded ? "Innate skills unavailable."
+                                  : innate ? "Innate: available even when unequipped."
+                                           : "Equipped skills are added to innate skills.";
+        renderer->renderTextInRect(m_font, skill.description + "  " + source,
+                                   Rectf{contentX + 8.0f, bannerY - 55.0f, contentW - 16.0f, 42.0f},
+                                   UITheme::Info, HorizontalAlign::Left, VerticalAlign::Middle, false, false, false);
+    }
     if (m_pending == PendingMode::LearnConfirm &&
         m_pendingSkillIndex >= 0 && m_pendingSkillIndex < static_cast<int>(m_skills.size()))
     {

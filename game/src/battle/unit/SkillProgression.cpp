@@ -29,7 +29,7 @@ namespace
         ProgressionSkillDefinition{
             .id = "fireball",
             .name = "Fireball",
-            .description = "Launches a ball of fire (2x2 splash, +4 per level).",
+            .description = "Fire damage in a cross (+4 power per level).",
             .category = ProgressionSkillCategory::Active,
             .maxLevel = 3,
             .pointCosts = {1, 1, 2},
@@ -272,6 +272,31 @@ bool SkillProgression::unequip(const std::string &skillId)
     if (!skill)
         return false;
     return equippedFor(skill->category).erase(skillId) != 0;
+}
+
+bool SkillProgression::isValid() const
+{
+    for (const auto &entry : m_levels)
+    {
+        const auto *skill = findProgressionSkill(entry.first);
+        if (!skill || entry.second < 1 || entry.second > skill->maxLevel)
+            return false;
+    }
+    for (const auto category : {ProgressionSkillCategory::Active,
+                                ProgressionSkillCategory::Passive,
+                                ProgressionSkillCategory::Reaction})
+    {
+        const auto &equipped = equippedFor(category);
+        if (equipped.size() > static_cast<std::size_t>(equipLimitFor(category)))
+            return false;
+        for (const auto &id : equipped)
+        {
+            const auto *skill = findProgressionSkill(id);
+            if (!skill || skill->category != category || !isLearned(id))
+                return false;
+        }
+    }
+    return true;
 }
 
 void SkillProgression::restore(BaseClass baseClass, PromotionClass promotion,

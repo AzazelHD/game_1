@@ -25,6 +25,8 @@
       failed saves/deletions and loading from both menus. The automated isolated
       campaign-loop test covers quest completion, deferred rewards and save/load;
       it is not an interactive playthrough.
+- [ ] Manually verify progression Learn/Equip confirmation, scrolling, innate
+      skill labels, battle skills and save/load at multiple resolutions.
 - [ ] Refresh the shared installed engine package before using the standard
       Release preset; the current package predates the camera API in the game.
 - [ ] Balance turn costs, AI movement and target choice, and skill/MP costs.

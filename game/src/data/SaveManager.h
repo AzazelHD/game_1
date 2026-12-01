@@ -239,7 +239,7 @@ namespace
     // Accepts both v4 entries (with the "skills" object) and v3 entries
     // (no progression fields) — the latter derive class from the template and
     // start at zero points with nothing learned.
-    void rosterSkillsFromJson(const nlohmann::json &entry, RosterUnit &u)
+    bool rosterSkillsFromJson(const nlohmann::json &entry, RosterUnit &u)
     {
         if (entry.contains("baseClass"))
             u.baseClass = baseClassFromInt(entry.at("baseClass").get<int>());
@@ -249,19 +249,23 @@ namespace
             {
                 u.baseClass = UnitLoader::load(u.templatePath).baseClass;
             }
-            catch (...)
+            catch (const std::exception &error)
             {
-                u.baseClass = BaseClass::Soldier;
+                LOG_ERROR("SaveManager", "Cannot read legacy unit template %s: %s", u.templatePath.c_str(), error.what());
+                return false;
             }
         }
 
-        if (!entry.contains("skills") || !entry.at("skills").is_object())
+        if (!entry.contains("skills"))
         {
             u.skills.setClass(u.baseClass, PromotionClass::None);
-            return;
+            return true;
         }
 
         const nlohmann::json &s = entry.at("skills");
+        if (!s.is_object() || (s.contains("learned") && !s.at("learned").is_object()) ||
+            (s.contains("equipped") && !s.at("equipped").is_object()))
+            return false;
         std::unordered_map<std::string, int> learned;
         if (s.contains("learned") && s.at("learned").is_object())
         {
@@ -269,13 +273,14 @@ namespace
                 learned[it.key()] = it.value().get<int>();
         }
 
-        auto setOf = [](const nlohmann::json &arr)
+        auto readSet = [](const nlohmann::json &arr, std::unordered_set<std::string> &set)
         {
-            std::unordered_set<std::string> set;
-            if (arr.is_array())
-                for (const auto &item : arr)
-                    set.insert(item.get<std::string>());
-            return set;
+            if (!arr.is_array())
+                return false;
+            for (const auto &item : arr)
+                if (!item.is_string() || !set.insert(item.get<std::string>()).second)
+                    return false;
+            return true;
         };
         std::unordered_set<std::string> active;
         std::unordered_set<std::string> passive;
@@ -283,15 +288,17 @@ namespace
         if (s.contains("equipped") && s.at("equipped").is_object())
         {
             const nlohmann::json &e = s.at("equipped");
-            active = setOf(e.value("active", nlohmann::json::array()));
-            passive = setOf(e.value("passive", nlohmann::json::array()));
-            reaction = setOf(e.value("reaction", nlohmann::json::array()));
+            if (!readSet(e.value("active", nlohmann::json::array()), active) ||
+                !readSet(e.value("passive", nlohmann::json::array()), passive) ||
+                !readSet(e.value("reaction", nlohmann::json::array()), reaction))
+                return false;
         }
 
         const BaseClass classFromSave = s.contains("baseClass") ? baseClassFromInt(s.at("baseClass").get<int>()) : u.baseClass;
         const PromotionClass promoFromSave = s.contains("promotion") ? promotionFromInt(s.at("promotion").get<int>()) : PromotionClass::None;
         u.skills.restore(classFromSave, promoFromSave, learned, active, passive, reaction);
         u.baseClass = classFromSave;
+        return u.skills.isValid();
     }
 
     bool campaignFromJson(const nlohmann::json &j, CampaignSave &out)
@@ -321,7 +328,8 @@ namespace
                 return false;
 
             u.skillPoints = entry.value("skillPoints", 0);
-            rosterSkillsFromJson(entry, u);
+            if (!rosterSkillsFromJson(entry, u))
+                return false;
 
             if (entry.contains("equippedGear"))
             {
@@ -384,7 +392,8 @@ namespace
             if (u.instanceId < 0 || u.instanceId == std::numeric_limits<int>::max() || u.templatePath.empty())
                 return false;
             u.skillPoints = entry.value("skillPoints", 0);
-            rosterSkillsFromJson(entry, u);
+            if (!rosterSkillsFromJson(entry, u))
+                return false;
             if (entry.contains("equippedGearSlots"))
             {
                 const auto &arr = entry.at("equippedGearSlots");

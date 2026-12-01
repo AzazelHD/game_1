@@ -55,6 +55,7 @@ public:
 
     bool equip(const std::string &skillId);
     bool unequip(const std::string &skillId);
+    bool isValid() const;
 
     // Bulk-restores a persisted progression state (campaign load). The given
     // learned levels and equipped sets are authoritative — unlike the class

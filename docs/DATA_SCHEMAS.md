@@ -402,6 +402,11 @@ see §4). `formatVersion` 4 adds each roster unit's progression fields —
 (v1–v3) load with the template's base class, zero skill points, and nothing
 learned.
 
+Progression loads reject unknown learned skills, out-of-range levels,
+duplicate equipped entries, category mismatches and equipped skills without a
+learned level. A legacy roster entry without a saved class requires its unit
+template to be readable; the loader does not guess the class.
+
 The optional `questLog.pendingRewards` array stores gear catalog keys for
 quest or battle rewards that could not be delivered. Missing means no pending
 rewards for older saves. Invalid entries reject the campaign load. Once space

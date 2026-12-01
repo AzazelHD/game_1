@@ -4,7 +4,7 @@
 
 // ── Constructor ──────────────────────────────────────────────────────────────
 Unit::Unit(const UnitData &data, const RaceData &raceData, const GenderData &genderData, Vec2i startPos)
-    : m_data(data), m_raceData(raceData), m_genderData(genderData),
+    : m_data(data), m_innateSkillIds(data.skillIds), m_raceData(raceData), m_genderData(genderData),
       m_position(startPos), m_skillProgression(data.baseClass, data.promotion)
 {
     // Apply bonuses once so m_data always represents effective unit stats.
@@ -381,12 +381,16 @@ void Unit::importRosterProgression(int skillPoints, const SkillProgression &prog
 {
     m_skillPoints = skillPoints;
     m_skillProgression = progression;
+    m_data.skillIds = m_innateSkillIds;
 
     // Equipped Active skills become battle actions. The progression id IS the
     // combat skill id for active skills, so it can be appended straight onto
     // the unit's skill list — the in-battle Skills menu and combat resolution
     // read skillIds + skillDB and need nothing else.
-    for (const std::string &skillId : m_skillProgression.equippedActive())
+    std::vector<std::string> equipped(m_skillProgression.equippedActive().begin(),
+                                      m_skillProgression.equippedActive().end());
+    std::sort(equipped.begin(), equipped.end());
+    for (const std::string &skillId : equipped)
     {
         if (std::find(m_data.skillIds.begin(), m_data.skillIds.end(), skillId) == m_data.skillIds.end())
             m_data.skillIds.push_back(skillId);

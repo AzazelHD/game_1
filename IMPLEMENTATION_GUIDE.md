@@ -288,8 +288,8 @@ fails against the stale shared engine installation. Power-loss durability is
 not yet verified. An isolated campaign test covers victory/defeat, quest
 completion, gating, partial reward delivery and save/load, and invalid world
 nodes are rejected. Battle reward integration, broader legacy compatibility and
-interactive UI still need the checks below. Milestones B and C have not been
-implemented.
+interactive UI still need the checks below. Milestone B is in progress;
+milestone C has not been implemented.
 
 ### A1. Atomic campaign load
 
@@ -530,6 +530,14 @@ ordering: finish the data-loss fixes in milestone A first, then make the
 existing progression model coherent and usable before expanding it. The game
 already grants skill points, supports buying/equipping skills, and persists
 those fields; do not rebuild this system from zero.
+
+**In progress:** saved progression is checked for unknown skills, invalid
+levels, mismatched equipped categories and slot overflows before campaign
+application. Legacy saves with no class field require a readable unit template.
+Battle loadout imports recompose innate and equipped skills without retaining
+previously unequipped skills. The progression window now shows a selected skill
+description, active-slot usage and whether the skill is innate, and scrolls
+long lists. The full UI and battle progression loop still need verification.
 
 ### 11.1 Scope and decision record
 

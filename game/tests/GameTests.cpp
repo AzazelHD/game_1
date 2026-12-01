@@ -197,6 +197,74 @@ namespace
             {"roster", nlohmann::json::array({{{"instanceId", std::numeric_limits<int>::max()},
                                                 {"templatePath", "assets/units/aria.json"}}})}};
         require(!campaignFromJson(exhausted, result), "campaign accepted exhausted roster ID");
+        const nlohmann::json duplicateSkill = {
+            {"roster", nlohmann::json::array({
+                           {{"instanceId", 1},
+                            {"templatePath", "assets/units/aria.json"},
+                            {"skills", {{"learned", {{"slash", 1}}},
+                                        {"equipped", {{"active", nlohmann::json::array({"slash", "slash"})}}}}}}})}};
+        require(!campaignFromJson(duplicateSkill, result), "campaign silently discarded duplicate equipped skill");
+        const nlohmann::json missingTemplate = {
+            {"roster", nlohmann::json::array({{{"instanceId", 1},
+                                                {"templatePath", "assets/units/missing_legacy_unit.json"}}})}};
+        require(!campaignFromJson(missingTemplate, result), "legacy save guessed a class for a missing template");
+    }
+
+    void testInvalidProgressionCannotLoad()
+    {
+        PartyContext &ctx = PartyContext::instance();
+        ctx.resetForNewGame();
+        ctx.setGold(777);
+        CampaignSave save;
+        save.worldNodeId = 4;
+        save.gold = 12;
+        save.inventoryJson = ctx.inventory().toJson();
+        save.questLogJson = ctx.questLog().toJson();
+        RosterUnit unit;
+        unit.instanceId = 9001;
+        unit.templatePath = "assets/units/aria.json";
+        unit.skills.restore(BaseClass::Soldier, PromotionClass::None, {{"unknown_skill", 1}}, {}, {}, {});
+        save.roster.push_back(unit);
+        save.partyMemberIds = {9001};
+        require(!ctx.applyCampaign(save), "campaign accepted unknown learned skill");
+        require(ctx.gold() == 777, "invalid progression changed campaign");
+        save.roster.front().skills.restore(BaseClass::Soldier, PromotionClass::None, {{"slash", 4}}, {}, {}, {});
+        require(!ctx.applyCampaign(save), "campaign accepted excessive skill level");
+        save.roster.front().skills.restore(BaseClass::Soldier, PromotionClass::None, {}, {"slash"}, {}, {});
+        require(!ctx.applyCampaign(save), "campaign accepted unlearned equipped skill");
+        save.roster.front().skills.restore(BaseClass::Soldier, PromotionClass::None, {{"slash", 1}}, {}, {"slash"}, {});
+        require(!ctx.applyCampaign(save), "campaign accepted skill in the wrong slot category");
+        save.roster.front().skills.restore(BaseClass::Scout, PromotionClass::None,
+                                           {{"slash", 1}, {"fireball", 1}, {"valor", 1}, {"sunder", 1},
+                                            {"venom_strike", 1}, {"thunder_jolt", 1}},
+                                           {"slash", "fireball", "valor", "sunder", "venom_strike", "thunder_jolt"}, {}, {});
+        require(!ctx.applyCampaign(save), "campaign accepted too many equipped skills");
+        save.roster.front().skills.restore(BaseClass::Soldier, PromotionClass::None, {{"slash", 2}}, {"slash"}, {}, {});
+        require(ctx.applyCampaign(save), "valid progression failed to load");
+        require(ctx.roster().units().front().skills.levelOf("slash") == 2 &&
+                    ctx.roster().units().front().skills.isEquipped("slash"),
+                "valid progression was changed during load");
+        ctx.resetForNewGame();
+    }
+
+    void testRosterLoadoutReimportKeepsOnlyInnateAndEquippedSkills()
+    {
+        UnitData data;
+        data.skillIds = {"fireball"};
+        Unit unit(data, RaceData{}, GenderData{}, Vec2i{0, 0});
+        SkillProgression progression(BaseClass::Mage, PromotionClass::None);
+        int points = 2;
+        require(progression.learnOrUpgrade("fireball", points) && progression.equip("fireball") &&
+                    progression.learnOrUpgrade("heal", points) && progression.equip("heal"),
+                "could not prepare loadout");
+        unit.importRosterProgression(points, progression);
+        require(std::count(unit.getSkillIds().begin(), unit.getSkillIds().end(), "fireball") == 1 &&
+                    std::count(unit.getSkillIds().begin(), unit.getSkillIds().end(), "heal") == 1,
+                "loadout did not deduplicate innate skills");
+        require(progression.unequip("heal") && progression.unequip("fireball"), "could not unequip test skills");
+        unit.importRosterProgression(points, progression);
+        require(unit.getSkillIds() == std::vector<std::string>{"fireball"},
+                "loadout reimport retained unequipped skills or removed innate skills");
     }
 
     void testFailedSavePreservesQueue()
@@ -362,6 +430,19 @@ namespace
         fs::current_path(directory);
         PartyContext &ctx = PartyContext::instance();
         ctx.ensureInitialized();
+        const int firstId = ctx.roster().units().at(0).instanceId;
+        const int secondId = ctx.roster().units().at(1).instanceId;
+        RosterUnit *first = ctx.roster().findById(firstId);
+        RosterUnit *second = ctx.roster().findById(secondId);
+        first->skillPoints = 5;
+        require(first->skills.learnOrUpgrade("slash", first->skillPoints) &&
+                    first->skills.learnOrUpgrade("slash", first->skillPoints) &&
+                    first->skills.equip("slash"), "could not prepare first saved build");
+        second->baseClass = BaseClass::Mage;
+        second->skills.setClass(BaseClass::Mage, PromotionClass::None);
+        second->skillPoints = 3;
+        require(second->skills.learnOrUpgrade("heal", second->skillPoints) && second->skills.equip("heal"),
+                "could not prepare second saved build");
         ctx.inventory() = Inventory(1);
         const ItemDefinition *sword = ctx.gearCatalog().findItem(1);
         require(sword && ctx.inventory().add(*sword, 1), "could not fill campaign inventory");
@@ -391,6 +472,19 @@ namespace
         require(ctx.questLog().isCompleted("reward_test") && ctx.questLog().isNodeUnlocked(7) &&
                     ctx.questLog().pendingRewards().size() == 3 && ctx.gold() == beforeGold + 80,
                 "campaign state was not preserved");
+        first = ctx.roster().findById(firstId);
+        second = ctx.roster().findById(secondId);
+        require(first && second && first->skillPoints == 3 && first->skills.levelOf("slash") == 2 &&
+                    first->skills.isEquipped("slash") && second->skillPoints == 2 &&
+                    second->skills.levelOf("heal") == 1 && second->skills.isEquipped("heal"),
+                "distinct saved builds changed during campaign reload");
+        UnitData firstTemplate;
+        firstTemplate.skillIds = {"valor"};
+        Unit battleUnit(firstTemplate, RaceData{}, GenderData{}, Vec2i{0, 0});
+        battleUnit.importRosterProgression(first->skillPoints, first->skills);
+        require(battleUnit.getSkillIds() == std::vector<std::string>{"valor", "slash"} &&
+                    battleUnit.getSkillProgression().levelOf("slash") == 2,
+                "reloaded build did not reach the battle unit");
         require(ctx.inventory().remove(1, 1) && ctx.claimPendingRewards() == 1 &&
                     ctx.inventory().quantity(1) == 1, "first pending reward was not delivered");
         require(ctx.inventory().remove(1, 1) && ctx.claimPendingRewards() == 1 &&
@@ -1102,6 +1196,8 @@ int main(int argc, char **argv)
         testFailedCampaignLoadIsAtomic();
         testPurchaseIsAtomic();
         testMalformedCampaignPayloadIsRejected();
+        testInvalidProgressionCannotLoad();
+        testRosterLoadoutReimportKeepsOnlyInnateAndEquippedSkills();
         testFailedSavePreservesQueue();
         testDeferredRewardRoundTrip();
         testInterruptedSavePreservesFile();

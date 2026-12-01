@@ -156,6 +156,11 @@ bool PartyContext::applyCampaign(const CampaignSave &campaign)
     std::unordered_set<int> rosterIds;
     for (const RosterUnit &unit : campaign.roster)
     {
+        if (unit.skillPoints < 0 || !unit.skills.isValid())
+        {
+            LOG_ERROR("PartyContext", "Cannot load campaign: invalid progression for roster ID %d", unit.instanceId);
+            return false;
+        }
         if (unit.instanceId < 0 || unit.instanceId == std::numeric_limits<int>::max() ||
             !rosterIds.insert(unit.instanceId).second)
         {

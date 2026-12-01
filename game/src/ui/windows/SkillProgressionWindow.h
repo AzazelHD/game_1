@@ -58,9 +58,12 @@ private:
     BaseClass m_baseClass = BaseClass::Soldier;
     PromotionClass m_promotion = PromotionClass::None;
     std::string m_name;
+    std::vector<std::string> m_innateSkills;
+    bool m_templateLoaded = false;
     Mode m_mode = Mode::Learn;
     PendingMode m_pending = PendingMode::None;
     int m_pendingSkillIndex = -1;
+    int m_scroll = 0;
 
     std::vector<const ProgressionSkillDefinition *> m_skills;
     std::vector<std::unique_ptr<Button>> m_rows;

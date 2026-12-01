@@ -54,6 +54,9 @@ The game owns all domain logic:
 - `combat/`: hit formulas (`CombatSystem`), turn queue, pending target sets.
 - `map/`: grid occupancy, movement range, map tile data, and pathfinding.
 - `unit/`: unit runtime model, progression, `SkillProgression` (skill points/levels), `StatusEffect` (statuses, buffs/debuffs), and template-driven factory construction.
+- Player battle skill lists compose template-innate skills with equipped active
+  progression skills; reimport replaces the equipped contribution without
+  removing innate skills. Saved progression is validated before application.
 - `systems/`: deployment, combat animation event queue, `CombatVfxLibrary`,
   `MovementCommitSystem`, and `BattleCameraController` (the single camera
   authority: a **camera dead zone** — a centred rectangle the

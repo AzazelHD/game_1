@@ -230,6 +230,7 @@ public:
 private:
     // Data
     UnitData m_data;
+    std::vector<std::string> m_innateSkillIds;
     RaceData m_raceData;
     GenderData m_genderData;
     StatBonuses m_bonuses;

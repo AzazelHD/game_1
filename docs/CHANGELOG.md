@@ -7,6 +7,14 @@ commit date. Use `git show <hash>` for details of committed entries.
 
 ---
 
+## Unreleased — progression work in progress
+
+- Saved skill builds are validated before applying campaign state, and
+  reimporting a battle loadout removes unequipped skills while preserving
+  template-innate skills.
+- The skill window shows descriptions, active-slot usage and innate status,
+  and scrolls the selected row into view. Interactive verification remains open.
+
 ## Unreleased — campaign reliability work in progress
 
 - Campaign loads stage and validate state before applying it, including world
