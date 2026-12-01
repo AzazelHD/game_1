@@ -359,8 +359,15 @@ std::vector<QuestDefinition> PartyContext::completeQuestsForNode(int nodeId, boo
         const QuestDefinition *quest = stagedQuests.find(id);
         if (!quest)
             continue;
+        if (quest->reward.gold < 0 || quest->reward.xp < 0)
+        {
+            LOG_ERROR("PartyContext", "Cannot complete quest %s: negative gold or XP reward", id.c_str());
+            if (error)
+                *error = "A quest has an invalid negative reward.";
+            return {};
+        }
         completed.push_back(*quest);
-        totalGold += std::max(0, quest->reward.gold);
+        totalGold += quest->reward.gold;
         totalXp += quest->reward.xp;
     }
 

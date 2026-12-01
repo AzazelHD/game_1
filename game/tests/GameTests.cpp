@@ -654,6 +654,26 @@ namespace
             std::ofstream fixture(questFile);
             fixture << R"({"id":"reward_test","title":"Reward test","objective":{"type":"victory","nodeId":2},"reward":{"gold":80,"xp":20,"items":["starter_sword","starter_shield","unknown_item"]},"unlocks":[7]})";
         }
+        const auto reachQuestFile = directory / "assets" / "quests" / "reach.json";
+        {
+            std::ofstream fixture(reachQuestFile);
+            fixture << R"({"id":"reach_test","title":"Reach test","objective":{"type":"reach","nodeId":5},"reward":{"gold":10},"unlocks":[8]})";
+        }
+        const auto invalidQuestFile = directory / "assets" / "quests" / "invalid.json";
+        {
+            std::ofstream fixture(invalidQuestFile);
+            fixture << R"({"id":"invalid_test","title":"Invalid test","objective":{"type":"reach","nodeId":6},"reward":{"gold":10,"xp":-1},"unlocks":[9]})";
+        }
+        const auto concurrentQuestFile = directory / "assets" / "quests" / "concurrent.json";
+        {
+            std::ofstream fixture(concurrentQuestFile);
+            fixture << R"({"id":"concurrent_test","title":"Concurrent test","objective":{"type":"reach","nodeId":6},"reward":{"gold":20}})";
+        }
+        const auto invalidGoldQuestFile = directory / "assets" / "quests" / "invalid_gold.json";
+        {
+            std::ofstream fixture(invalidGoldQuestFile);
+            fixture << R"({"id":"invalid_gold_test","title":"Invalid gold test","objective":{"type":"reach","nodeId":1},"reward":{"gold":-1,"xp":10},"unlocks":[10]})";
+        }
         fs::current_path(directory);
         PartyContext &ctx = PartyContext::instance();
         ctx.ensureInitialized();
@@ -675,6 +695,16 @@ namespace
         const ItemDefinition *sword = ctx.gearCatalog().findItem(1);
         require(sword && ctx.inventory().add(*sword, 1), "could not fill campaign inventory");
         const int beforeGold = ctx.gold();
+        std::string invalidRewardError;
+        require(ctx.completeQuestsForNode(6, false, &invalidRewardError).empty() && !invalidRewardError.empty() &&
+                    !ctx.questLog().isCompleted("invalid_test") && !ctx.questLog().isCompleted("concurrent_test") &&
+                    !ctx.questLog().isNodeUnlocked(9) &&
+                    ctx.gold() == beforeGold,
+                "invalid quest XP partially completed a quest");
+        require(ctx.completeQuestsForNode(1, false, &invalidRewardError).empty() && !invalidRewardError.empty() &&
+                    !ctx.questLog().isCompleted("invalid_gold_test") && !ctx.questLog().isNodeUnlocked(10) &&
+                    ctx.gold() == beforeGold,
+                "invalid quest gold partially completed a quest");
         require(!ctx.questLog().isNodeUnlocked(7), "quest gate started unlocked");
         require(ctx.completeQuestsForNode(2, false).empty(), "defeat completed victory quest");
         ctx.setGold(std::numeric_limits<int>::max() - 79);
@@ -751,6 +781,22 @@ namespace
         const HitContext slashContext = CombatSystem::hitContextFor(slash, battleUnits[0], battleUnits[1]);
         require(slashContext.basePower == 8,
                 "reloaded level-two skill did not reach the combat power calculation");
+        require(!ctx.questLog().isNodeUnlocked(8), "reach quest gate started unlocked");
+        require(ctx.completeQuestsForNode(5, false).size() == 1 && ctx.gold() == beforeGold + 90 &&
+                    ctx.questLog().isCompleted("reach_test") && ctx.questLog().isNodeUnlocked(8),
+                "reaching a node failed to award its quest and unlock the next node");
+        require(ctx.completeQuestsForNode(5, false).empty() && ctx.gold() == beforeGold + 90,
+                "repeated node arrival awarded a reach quest twice");
+        require(saves.saveCampaign(ctx.roster(), ctx.party(), ctx.inventory(), 5, ctx.gold(),
+                                   false, false, ctx.questLog().toJson()),
+                "could not save completed reach quest");
+        CampaignSave reachSave;
+        require(saves.loadLatestCampaign(reachSave), "could not reload completed reach quest");
+        ctx.resetForNewGame();
+        require(ctx.applyCampaign(reachSave) && ctx.questLog().isCompleted("reach_test") &&
+                    ctx.questLog().isNodeUnlocked(8) && ctx.gold() == beforeGold + 90 &&
+                    ctx.completeQuestsForNode(5, false).empty(),
+                "completed reach quest did not survive reload exactly once");
         require(ctx.inventory().remove(1, 1) && ctx.claimPendingRewards() == 1 &&
                     ctx.inventory().quantity(1) == 1, "first pending reward was not delivered");
         require(ctx.inventory().remove(1, 1) && ctx.claimPendingRewards() == 1 &&
@@ -796,6 +842,10 @@ namespace
 #endif
         fs::remove(directory / "user.dat");
         fs::remove(questFile);
+        fs::remove(reachQuestFile);
+        fs::remove(invalidQuestFile);
+        fs::remove(invalidGoldQuestFile);
+        fs::remove(concurrentQuestFile);
         fs::remove(directory / "assets" / "units" / "aria.json");
         fs::remove(directory / "assets" / "units" / "soldier.json");
         fs::remove(directory / "assets" / "units");
@@ -2051,6 +2101,52 @@ namespace
                     context.grid.getTile(Vec2i{3, 1}).occupied && completions == 2 &&
                     !animation.isAnimating(),
                 "rejected battle walk changed state or failed to resume the turn");
+
+        TileMapData corridorData;
+        corridorData.width = 3;
+        corridorData.height = 1;
+        corridorData.tileWidth = 64;
+        corridorData.tileHeight = 32;
+        corridorData.layers.emplace_back();
+        context.grid = Grid(3, 1);
+        require(context.battleMap.buildFrom(corridorData), "teleport movement map failed to build");
+        context.session.init({UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{0, 0}, .team = 0},
+                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0}, .team = 2}});
+        moving = context.session.getUnitPtrs().front();
+        require(!MovementCommitSystem::commitMovement(context.session, context.grid, context.battleMap,
+                                                       moving, Vec2i{2, 0}).valid,
+                "ordinary movement passed through an enemy");
+        Gear teleportGear(ItemDefinition{}, GearSlot::Accessory, false, WeaponHandedness::OneHanded,
+                          false, AccessorySubtype::Shoes, {}, GearSpecialEffect::TeleportMovement);
+        EquipmentLoadout teleportLoadout{};
+        teleportLoadout.slots[static_cast<std::size_t>(GearSlot::Accessory)] = &teleportGear;
+        moving->setResolvedEquipmentLoadout(teleportLoadout);
+        require(!MovementCommitSystem::commitMovement(context.session, context.grid, context.battleMap,
+                                                       moving, Vec2i{1, 0}).valid,
+                "teleport movement landed on an enemy");
+        context.grid.getTile(Vec2i{0, 0}).occupied = true;
+        const int beforeTeleport = moving->getMoveRangeLeft();
+        state.beginUnitWalk(moving, Vec2i{2, 0}, false, [&completions]() { ++completions; });
+        require(moving->getPosition() == Vec2i{2, 0} && moving->getMoveRangeLeft() == beforeTeleport - 2 &&
+                    !context.grid.getTile(Vec2i{0, 0}).occupied && context.grid.getTile(Vec2i{2, 0}).occupied &&
+                    completions == 3 && !animation.isAnimating(),
+                "teleport movement did not cross the enemy and commit exactly once");
+        context.grid = Grid(3, 1);
+        context.session.init({UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{0, 0}, .team = 0},
+                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 0}, .team = 2}});
+        moving = context.session.getUnitPtrs()[0];
+        Unit *blocker = context.session.getUnitPtrs()[1];
+        context.grid.getTile(Vec2i{0, 0}).occupied = true;
+        const auto preview = MovementRange::compute(context.grid, context.battleMap, moving->getPosition(),
+                                                     moving->getMoveRangeLeft(), moving->getTeam(),
+                                                     context.session.getUnitPtrs(), moving->getJump());
+        require(preview.reachable.count(Vec2i{1, 0}) == 1, "empty destination missing from movement preview");
+        blocker->setPosition(Vec2i{1, 0});
+        const int beforeBlocked = moving->getMoveRangeLeft();
+        state.beginUnitWalk(moving, Vec2i{1, 0}, false, [&completions]() { ++completions; });
+        require(moving->getPosition() == Vec2i{0, 0} && moving->getMoveRangeLeft() == beforeBlocked &&
+                    context.grid.getTile(Vec2i{0, 0}).occupied && completions == 4 && !animation.isAnimating(),
+                "movement committed a destination occupied after preview");
     }
 
     void testEnemyAreaSkillAccountsForFriendlyFire()

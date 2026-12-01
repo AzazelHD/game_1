@@ -17,7 +17,8 @@ and assets as authoritative over older aspirational plans.
 - Branch `checkpoint-major-2-progression`, commit `6d290c2`, contains that
   campaign checkpoint plus progression/loadout work in progress.
 - Branch `checkpoint-major-3-enemy-skills` is based on `6d290c2`; commit
-  `ca369ef` contains the first partial enemy-skills implementation. Inspect
+  `ca369ef` contains the first partial enemy-skills implementation and
+  `1c7b2a8` is a later in-progress checkpoint. Inspect
   `git status` and `git log` first for subsequent work.
 - The engine repository is separate and has its own uncommitted audit work;
   do not stage, overwrite, or revert it as part of game checkpoints.
@@ -35,7 +36,9 @@ isolated corrupt-save and quest-reward/save/load scenarios.
 
 Still needed: finish the milestone A checklist in `IMPLEMENTATION_GUIDE.md`,
 including broader legacy compatibility and separately manual
-campaign/save/shop/quest flows. A headless battle victory test now verifies
+campaign/save/shop/quest flows. Isolated tests cover victory and reach quests,
+including repeat delivery, reload, gating, and atomic rejection of negative
+gold or XP rewards. A headless battle victory test now verifies
 rewards and roster progression survive a save/reload; this is not a manual
 playthrough. Do not claim power-loss durability or interactive verification
 without evidence.
@@ -124,8 +127,11 @@ end-to-end behavior. In particular:
 5. `MovementRange::compute` uses least-cost search; a regression exercises a
    weighted route through the actual battle walk, occupancy, budget deduction,
    animation and completion callback. Movement commit rechecks the budget and
-   occupied destinations instead of trusting a stale preview. Broader
-   teleport, dynamic-obstacle and interactive coverage remains open.
+   occupied destinations instead of trusting a stale preview. A corridor test
+   checks teleporting through an enemy but not onto it, spending the correct
+   movement and invoking completion once. Another test occupies a previewed
+   destination before commit and checks that movement is rejected and the turn
+   resumes. Interactive movement coverage remains open.
 6. Preserve the existing policy that enemy movement is exhausted even when
    staying, unless the user explicitly changes that design.
 7. Quest and battle rewards use the same staged progression arithmetic.

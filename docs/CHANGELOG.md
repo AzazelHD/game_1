@@ -78,6 +78,8 @@ commit date. Use `git show <hash>` for details of committed entries.
   earlier XP for that member is pending, in which case it joins the queue.
   Otherwise quest completion is left unapplied and reports an error if its gold,
   experience or skill-point reward cannot fit.
+- Quest batches with negative gold or XP are rejected without applying any
+  completion, reward, or unlock in the batch.
 - Battle XP for a participant whose roster entry is missing is retained in
   the pending queue rather than silently discarded.
 

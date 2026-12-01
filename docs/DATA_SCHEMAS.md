@@ -272,6 +272,10 @@ Parsed by `QuestLoader` into `QuestDefinition`; runtime state tracked by
 `nodeId` in `unlocks`. Nodes referenced by no quest are always unlocked. Quest
 state persists in the campaign save (`formatVersion` 3+, `questLog` payload; current format is v4).
 
+Quest gold and XP rewards must be nonnegative. If a matching quest has a
+negative reward, completion of that batch is rejected with an error and no
+quest state, rewards, or unlocks are applied.
+
 ### Example
 
 ```json
