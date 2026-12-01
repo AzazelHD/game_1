@@ -1433,6 +1433,24 @@ namespace
         const auto defaultPlan = EnemyAI::planTurn(enemy, grid, map, units, &skills, nullptr);
         require(defaultPlan.target == &target && !defaultPlan.wantsToMove,
                 "enemy ignored a useful ranged skill when using the default basic attack");
+        SkillData alpha = jolt;
+        SkillData omega = jolt;
+        alpha.id = "alpha_jolt";
+        omega.id = "omega_jolt";
+        const std::unordered_map<std::string, SkillData> tiedSkills{{omega.id, omega}, {alpha.id, alpha}};
+        UnitData tiedData = enemyData;
+        tiedData.skillIds = {omega.id, alpha.id};
+        Unit tiedEnemy(tiedData, RaceData{}, GenderData{}, Vec2i{0, 0});
+        std::vector<Unit *> tiedUnits{&tiedEnemy, &target};
+        const auto tiedPlan = EnemyAI::planTurn(tiedEnemy, grid, map, tiedUnits, &tiedSkills, &basic);
+        tiedData.skillIds = {alpha.id, omega.id};
+        Unit reorderedEnemy(tiedData, RaceData{}, GenderData{}, Vec2i{0, 0});
+        tiedUnits[0] = &reorderedEnemy;
+        const auto reorderedPlan = EnemyAI::planTurn(reorderedEnemy, grid, map, tiedUnits, &tiedSkills, &basic);
+        require(tiedPlan.skillId == alpha.id && reorderedPlan.skillId == alpha.id &&
+                    tiedPlan.target == &target && reorderedPlan.target == &target &&
+                    tiedPlan.destination == reorderedPlan.destination,
+                "equivalent enemy skill plan depended on authored skill order");
         Unit defeated(enemyData, RaceData{}, GenderData{}, Vec2i{0, 0});
         defeated.kill();
         std::vector<Unit *> defeatedUnits{&defeated, &target};
@@ -1916,6 +1934,15 @@ namespace
         require(mixedArea.action == EnemyAI::EnemyTurnPlan::Action::Heal && mixedArea.castCenter &&
                     EnemyAI::revalidatePlannedSkill(mixedArea, healer, grid, map, units, mixedSkills, basic),
                 "enemy failed to plan and revalidate a useful area heal with a buff");
+        auto outOfRangeArea = mixedArea;
+        outOfRangeArea.castCenter = Vec2i{4, 4};
+        require(!EnemyAI::revalidatePlannedSkill(outOfRangeArea, healer, grid, map, units, mixedSkills, basic),
+                "enemy accepted an out-of-range planned area center");
+        const Vec2i plannedTargetPosition = mixedArea.target->getPosition();
+        mixedArea.target->setPosition(Vec2i{4, 4});
+        require(!EnemyAI::revalidatePlannedSkill(mixedArea, healer, grid, map, units, mixedSkills, basic),
+                "enemy accepted an area plan after its target left the affected tiles");
+        mixedArea.target->setPosition(plannedTargetPosition);
         ally.setCurrentHp(ally.getMaxHp());
         secondAlly.setCurrentHp(secondAlly.getMaxHp());
         mixedHeal.area = 0;
@@ -3258,6 +3285,72 @@ namespace
         loadoutBattle.onExit();
     }
 
+    void testLegacySaveLoading()
+    {
+        namespace fs = std::filesystem;
+        const auto directory = fs::temp_directory_path() /
+                               ("trpg-legacy-save-" +
+                                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        require(fs::create_directory(directory), "could not create isolated legacy save directory");
+        struct SaveFixture
+        {
+            fs::path directory;
+            fs::path original = fs::current_path();
+            ~SaveFixture()
+            {
+                std::error_code error;
+                fs::current_path(original, error);
+                fs::remove(directory / "user.dat", error);
+                fs::remove(directory, error);
+            }
+        } saveFixture{directory};
+        const auto legacyQueue = nlohmann::json::parse(R"({
+            "v":1,
+            "entries":[
+                {"slot":0,"kind":0,"label":"legacy campaign","ts":1,"data":{
+                    "formatVersion":1,"kind":0,"worldNodeId":4,
+                    "roster":[{"instanceId":7,"templatePath":"assets/units/aria.json",
+                               "customName":"Aria","recruited":true,"level":3,"exp":25,
+                               "equippedGear":{"slots":[null],"accessories":[null]}}],
+                    "party":[7],"inventory":{"capacity":20,"stacks":[]}}},
+                {"slot":1,"kind":1,"label":"legacy battle","ts":1,"data":{
+                    "formatVersion":1,"kind":1,"worldNodeId":4,
+                    "roster":[{"instanceId":7,"templatePath":"assets/units/aria.json",
+                               "customName":"Aria","recruited":true,"level":3,"exp":25,
+                               "equippedGearSlots":[null],"equippedGearAccessories":[null]}],
+                    "party":[7],"inventory":{"capacity":20,"stacks":[]},
+                    "battle":{"legacyFixture":true}}}
+            ]
+        })");
+        const auto legacyBytes = obfuscate(legacyQueue.dump());
+        require(writeWholeFile(directory / "user.dat", std::string(legacyBytes.begin(), legacyBytes.end())),
+                "could not write isolated legacy save");
+        fs::current_path(directory);
+        SaveManager &saves = SaveManager::instance();
+        saves.loadIndex();
+        fs::current_path(saveFixture.original);
+        PartyContext &party = PartyContext::instance();
+        party.ensureInitialized();
+        CampaignSave legacyCampaign;
+        require(saves.loadCampaign(0, legacyCampaign) && party.applyCampaign(legacyCampaign),
+                "historical campaign save could not be loaded");
+        const RosterUnit *legacyUnit = party.roster().findById(7);
+        require(legacyUnit && legacyUnit->baseClass == BaseClass::Mage &&
+                    legacyUnit->level == 3 && legacyUnit->exp == 25 &&
+                    legacyUnit->skillPoints == 0 && party.party().memberIds() == std::vector<int>{7} &&
+                    party.gold() == 0 && legacyCampaign.controlsTutorialShown &&
+                    legacyCampaign.battleControlsTutorialShown,
+                "historical campaign state or progression defaults changed on load");
+        CampaignSave legacyBattle;
+        nlohmann::json legacyBattlePayload;
+        require(saves.loadBattle(1, legacyBattle, legacyBattlePayload) &&
+                    legacyBattle.partyMemberIds == std::vector<int>{7} &&
+                    legacyBattle.roster.size() == 1 && legacyBattle.roster[0].baseClass == BaseClass::Mage &&
+                    legacyBattle.roster[0].level == 3 && legacyBattle.roster[0].exp == 25 &&
+                    legacyBattlePayload.value("legacyFixture", false),
+                "historical battle save could not be loaded");
+    }
+
     void testBattleInspectionShowsLiveState()
     {
         require(SDL_Init(0), "SDL initialization failed");
@@ -3404,6 +3497,11 @@ int main(int argc, char **argv)
         if (argc == 2 && std::string(argv[1]) == "--battle-integration")
         {
             testEnemySkillPlayback();
+            return 0;
+        }
+        if (argc == 2 && std::string(argv[1]) == "--legacy-save")
+        {
+            testLegacySaveLoading();
             return 0;
         }
         testRepeat();

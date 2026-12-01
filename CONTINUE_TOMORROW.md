@@ -18,7 +18,7 @@ and assets as authoritative over older aspirational plans.
   campaign checkpoint plus progression/loadout work in progress.
 - Branch `checkpoint-major-3-enemy-skills` is based on `6d290c2`; commit
   `ca369ef` contains the first partial enemy-skills implementation and
-  `e06f0dc` includes later in-progress reliability and enemy work. Inspect
+  `97894c0` includes later in-progress reliability and integration work. Inspect
   `git status` and `git log` first for subsequent work.
 - The engine repository is separate and has its own uncommitted audit work;
   do not stage, overwrite, or revert it as part of game checkpoints.
@@ -42,6 +42,12 @@ gold or XP rewards. A headless battle victory test now verifies
 rewards and roster progression survive a save/reload; this is not a manual
 playthrough. Do not claim power-loss durability or interactive verification
 without evidence.
+
+An isolated, separate-process test loads representative version-1 campaign
+and battle entries from an obfuscated save queue using the historical field
+layout. It checks roster progression defaults, party IDs, and legacy tutorial
+defaults; it does not prove compatibility with every historical save variant
+or reconstruct a complete battle snapshot.
 
 ### Progression work already present
 
@@ -107,7 +113,10 @@ end-to-end behavior. In particular:
    with expected damage.
    Live tests cover basic attacks, move-to-heal, prioritizing a heal,
    area healing, and preserving a chosen global buff over a competing heal.
-   Planned action and skill identity are revalidated before playback. Extend
+   Planned action and skill identity are revalidated before playback; tests
+   also reject a stale area center or a target that has moved out of the
+   affected area. Equivalent offensive skills select the same ID when their
+   authored order changes. Extend
    and verify unsupported mixed effects and edge cases without changing RNG state.
 3. Single-target healing and buffs, immediate area healing/buffs and global
    all-unit healing/buffs are planned. Multi-target support scores net

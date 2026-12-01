@@ -275,7 +275,8 @@ if(BUILD_TESTING)
     add_test(NAME game_corrupt_save_test COMMAND game_tests --corrupt-save)
     add_test(NAME game_campaign_loop_test COMMAND game_tests --campaign-loop)
     add_test(NAME game_battle_integration_test COMMAND game_tests --battle-integration)
-    set_tests_properties(game_tests game_corrupt_save_test game_campaign_loop_test PROPERTIES
+    add_test(NAME game_legacy_save_test COMMAND game_tests --legacy-save)
+    set_tests_properties(game_tests game_corrupt_save_test game_campaign_loop_test game_legacy_save_test PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         ENVIRONMENT "SDL_AUDIO_DRIVER=dummy")
     set_tests_properties(game_battle_integration_test PROPERTIES
