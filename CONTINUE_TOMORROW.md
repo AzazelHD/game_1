@@ -50,6 +50,9 @@ skills on import, avoiding stale equipped abilities. The progression window has
 descriptions, active-slot information, innate indicators and scrolling. Tests
 cover invalid saves and two builds surviving disk save/load into actual
 `BattleSession`-created units from their real templates.
+The saved level-two Slash is also checked in the combat hit context; a
+separate headless playback test checks level-two Heal's preview, effect, and
+MP cost.
 
 Preserve the current class-restricted rules, authored one- and three-level
 skills, costs, auto-equip behavior, existing investments and innate abilities;

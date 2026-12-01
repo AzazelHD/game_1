@@ -1,6 +1,7 @@
 #include "battle/systems/BattleCameraController.h"
 #include "battle/BattleSession.h"
 #include "battle/combat/PendingAttackController.h"
+#include "battle/combat/SkillEffects.h"
 #include "battle/map/BattleMap.h"
 #include "battle/map/Grid.h"
 #include "battle/map/Pathfinder.h"
@@ -746,6 +747,10 @@ namespace
                     battleUnits[1].getSkillProgression().levelOf("heal") == 1 &&
                     std::count(battleUnits[1].getSkillIds().begin(), battleUnits[1].getSkillIds().end(), "heal") == 1,
                 "reloaded builds did not reach their battle units");
+        const SkillData slash = SkillLoader::load((oldDirectory / "assets" / "skills" / "slash.json").string());
+        const HitContext slashContext = CombatSystem::hitContextFor(slash, battleUnits[0], battleUnits[1]);
+        require(slashContext.basePower == 8,
+                "reloaded level-two skill did not reach the combat power calculation");
         require(ctx.inventory().remove(1, 1) && ctx.claimPendingRewards() == 1 &&
                     ctx.inventory().quantity(1) == 1, "first pending reward was not delivered");
         require(ctx.inventory().remove(1, 1) && ctx.claimPendingRewards() == 1 &&
@@ -2146,6 +2151,30 @@ namespace
                     ctx.pendingResolution == BattleState::PendingResolution::None &&
                     ctx.session.getCurrentUnit() == ally,
                 "enemy skill did not charge and advance exactly once");
+
+        ctx.session.init({UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{0, 0}, .team = 2},
+                          UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0}, .team = 2},
+                          UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 0}, .team = 0}});
+        actor = ctx.session.getUnitPtrs()[0];
+        ally = ctx.session.getUnitPtrs()[1];
+        SkillProgression learnedHeal(BaseClass::Mage, PromotionClass::None);
+        int healPoints = 2;
+        require(learnedHeal.learnOrUpgrade("heal", healPoints) &&
+                    learnedHeal.learnOrUpgrade("heal", healPoints) && learnedHeal.equip("heal"),
+                "could not prepare leveled heal");
+        actor->importRosterProgression(healPoints, learnedHeal);
+        ally->setCurrentHp(1);
+        const HitContext leveledHeal = state.makeHitContext(actor, ally, &healIt->second);
+        require(skill_effects::computeHealAmount(leveledHeal) == 17,
+                "leveled heal preview did not use the learned power");
+        ctx.pendingActor = actor;
+        menu.attackResolution.pendingSkillId() = healIt->first;
+        menu.attackResolution.prepare(actor, ally->getPosition(), ally, &healIt->second, false);
+        menu.attackResolution.beginResolution(actor, &healIt->second, true);
+        menu.attackResolution.processNextResult();
+        menu.attackResolution.processNextResult();
+        require(ally->getCurrentHp() == 18 && actor->getCurrentMp() == 5,
+                "leveled heal resolution disagreed with its preview or MP cost");
 
         ctx.session.init({UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{0, 0}, .team = 2},
                           UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 0}, .team = 2},
