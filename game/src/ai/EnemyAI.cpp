@@ -5,6 +5,7 @@
 #include "battle/map/MovementRange.h"
 #include "battle/map/AttackRange.h"
 #include "battle/combat/CombatSystem.h"
+#include "battle/combat/SkillEffects.h"
 #include "engine/core/Log.h"
 #include "engine/math/Vec2.h"
 #include "engine/math/MathUtils.h"
@@ -126,7 +127,10 @@ namespace
     }
 } // namespace
 
-EnemyAI::EnemyTurnPlan EnemyAI::planTurn(Unit &unit, Grid &grid, const BattleMap &battleMap, std::vector<Unit *> &allUnits)
+EnemyAI::EnemyTurnPlan EnemyAI::planTurn(Unit &unit, Grid &grid, const BattleMap &battleMap,
+                                        std::vector<Unit *> &allUnits,
+                                        const std::unordered_map<std::string, SkillData> *skills,
+                                        const SkillData *basicAttack)
 {
     EnemyTurnPlan plan;
 
@@ -139,6 +143,10 @@ EnemyAI::EnemyTurnPlan EnemyAI::planTurn(Unit &unit, Grid &grid, const BattleMap
         LOG_INFO("EnemyAI", "%s has no target – waiting", unit.getName().c_str());
         return plan;
     }
+
+    if (skills && basicAttack &&
+        chooseOffensiveSkill(unit, plan.target, grid, battleMap, allUnits, *skills, *basicAttack))
+        return plan;
 
     if (!unit.hasMoved())
     {
@@ -177,10 +185,10 @@ EnemyAttackResult EnemyAI::resolveAttack(Unit &unit, Unit *target, const Grid &g
 {
     EnemyAttackResult out;
 
-    if (unit.hasActed())
+    if (unit.isDead() || unit.hasActed())
         return out;
 
-    if (!target || target->isDead())
+    if (!target || target->isDead() || target->getTeam() == unit.getTeam())
     {
         // No strike rolled — leave hasActed() clear so the turn keeps its
         // move-only cost instead of paying for an attack that never happened.
@@ -274,4 +282,73 @@ int EnemyAI::chooseAction(const Unit &unit, const Grid &grid, const BattleMap &b
 Unit *EnemyAI::chooseTarget(const Unit &unit, std::vector<Unit *> &allUnits)
 {
     return findBestTarget(unit, allUnits);
+}
+
+const SkillData *EnemyAI::chooseOffensiveSkill(const Unit &unit, const Unit *target,
+                                                const Grid &grid, const BattleMap &battleMap,
+                                                const std::vector<Unit *> &units,
+                                                const std::unordered_map<std::string, SkillData> &skills,
+                                                const SkillData &basicAttack)
+{
+    if (unit.isDead() || unit.hasActed() || !target || target->isDead() ||
+        unit.getTeam() == target->getTeam())
+        return nullptr;
+
+    auto score = [&](const SkillData &skill, const Unit &defender)
+    {
+        HitContext ctx = CombatSystem::hitContextFor(skill, unit, defender);
+        CombatSystem::applyTileBonuses(ctx, battleMap);
+        const CombatResult result = CombatSystem::preview(ctx);
+        const float damage = static_cast<float>(result.damage) * result.hitChance;
+        return result.absorbed ? -damage : damage;
+    };
+
+    float bestScore = 0.0f;
+    const RangeRule basicRule = basicAttack.toRangeRuleFor(unit.getAtkRange(), unit.getJump());
+    if (AttackRange::canTarget(grid, battleMap, unit.getPosition(), target->getPosition(), basicRule))
+        bestScore = score(basicAttack, *target);
+
+    const SkillData *best = nullptr;
+    for (const std::string &id : unit.getSkillIds())
+    {
+        const auto it = skills.find(id);
+        if (it == skills.end())
+            continue;
+        const SkillData &skill = it->second;
+        if (skill.isBasicAttack ||
+            skill.mpCost < 0 || skill.mpCost > unit.getCurrentMp() ||
+            skill_effects::isSupportive(skill) ||
+            !skill_effects::hasEffect(skill, SkillEffectType::Damage))
+            continue;
+        const RangeRule rule = skill.toRangeRuleFor(unit.getAtkRange(), unit.getJump());
+        if (!skill.targetsAll() &&
+            !AttackRange::canTarget(grid, battleMap, unit.getPosition(), target->getPosition(), rule))
+            continue;
+        float candidate = 0.0f;
+        if (skill.targetsAll() || skill.area > 0)
+        {
+            const auto tiles = skill.area > 0 && !skill.targetsAll()
+                                   ? AttackRange::computeSplashTiles(grid, battleMap, target->getPosition(), rule)
+                                   : std::unordered_set<Vec2i, Vec2iHash>{};
+            for (const Unit *affected : units)
+            {
+                if (!affected || affected->isDead())
+                    continue;
+                if (skill.targetAllEnemies && affected->getTeam() == unit.getTeam())
+                    continue;
+                if (!skill.targetsAll() && !tiles.count(affected->getPosition()))
+                    continue;
+                const float value = score(skill, *affected);
+                candidate += affected->getTeam() == unit.getTeam() ? -value : value;
+            }
+        }
+        else
+            candidate = score(skill, *target);
+        if (candidate > bestScore || (best && candidate == bestScore && skill.id < best->id))
+        {
+            bestScore = candidate;
+            best = &skill;
+        }
+    }
+    return best;
 }

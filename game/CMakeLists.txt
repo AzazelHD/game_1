@@ -270,6 +270,10 @@ if(BUILD_TESTING)
         src/renderer/BattleLayout.cpp
         src/renderer/BattleWorldProjection.cpp
         src/battle/combat/PendingAttackController.cpp
+        src/battle/combat/CombatSystem.cpp
+        src/battle/combat/SkillEffects.cpp
+        src/ai/EnemyAI.cpp
+        src/battle/map/MovementRange.cpp
         src/battle/map/AttackRange.cpp
         src/battle/map/Grid.cpp
         src/battle/map/BattleMap.cpp

@@ -1,6 +1,7 @@
 #pragma once
 
 #include <vector>
+#include <unordered_map>
 #include "engine/math/Vec2.h"
 #include "battle/combat/CombatSystem.h"
 #include "data/SkillLoader.h"
@@ -34,7 +35,10 @@ public:
         Vec2i destination{};
     };
 
-    static EnemyTurnPlan planTurn(Unit &unit, Grid &grid, const BattleMap &battleMap, std::vector<Unit *> &allUnits);
+    static EnemyTurnPlan planTurn(Unit &unit, Grid &grid, const BattleMap &battleMap,
+                                  std::vector<Unit *> &allUnits,
+                                  const std::unordered_map<std::string, SkillData> *skills = nullptr,
+                                  const SkillData *basicAttack = nullptr);
 
     // Resolves the attack-if-in-range step only (no movement) — called once
     // the unit has arrived at its planned destination (or immediately, if
@@ -54,4 +58,9 @@ public:
     static int chooseAction(const Unit &unit, const Grid &grid, const BattleMap &battleMap,
                             std::vector<Unit *> &allUnits, const SkillData &basicAttack);
     static Unit *chooseTarget(const Unit &unit, std::vector<Unit *> &allUnits);
+    static const SkillData *chooseOffensiveSkill(const Unit &unit, const Unit *target,
+                                                  const Grid &grid, const BattleMap &battleMap,
+                                                  const std::vector<Unit *> &units,
+                                                  const std::unordered_map<std::string, SkillData> &skills,
+                                                  const SkillData &basicAttack);
 };

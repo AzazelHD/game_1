@@ -1434,7 +1434,10 @@ void BattleState::update(float dt)
                     break;
                 }
 
-                EnemyAI::EnemyTurnPlan plan = EnemyAI::planTurn(*active, m_grid, m_battleMap, m_session.getUnitPtrs());
+                const SkillData basicAttack = basicAttackSkill();
+                EnemyAI::EnemyTurnPlan plan = EnemyAI::planTurn(*active, m_grid, m_battleMap,
+                                                              m_session.getUnitPtrs(), &m_skillDB,
+                                                              &basicAttack);
 
                 // Parked here (no-op case in the switch) until the walk (if
                 // any) finishes and its onComplete callback below resumes
@@ -1808,6 +1811,19 @@ void BattleState::advanceToNextUnit()
 void BattleState::resolveEnemyAttack(Unit &unit, Unit *target)
 {
     m_enemyActCommitted = true;
+    if (const SkillData *skill = EnemyAI::chooseOffensiveSkill(unit, target, m_grid, m_battleMap,
+                                                              m_session.getUnitPtrs(), m_skillDB, basicAttackSkill()))
+    {
+        m_attackResolution.pendingSkillId() = skill->id;
+        m_pendingTarget = target;
+        m_pendingActionLabel = skill->name;
+        m_topBattleText = skill->name;
+        m_attackResolution.prepare(&unit, target->getPosition(), target, skill, false);
+        m_turnState = TurnState::WaitingForAnimation;
+        m_attackResolution.beginResolution(&unit, skill, true);
+        return;
+    }
+
     const EnemyAttackResult atk = EnemyAI::resolveAttack(unit, target, m_grid, m_battleMap, basicAttackSkill());
 
     m_pendingResolution = PendingResolution::EnemyAction;
@@ -1843,11 +1859,11 @@ void BattleState::resolveEnemyAttack(Unit &unit, Unit *target)
     finishEnemyAction();
 }
 
-void BattleState::finishEnemyAction()
+void BattleState::finishEnemyAction(bool deathAlreadyReported)
 {
     const EnemyTurnResult result = EnemyTurnController::finishAction(m_session, m_pendingEnemyAliveBefore);
 
-    if (result.unitDied)
+    if (result.unitDied && !deathAlreadyReported)
         m_eventSystem.emit(BattleTriggerType::OnUnitDeath);
 
     m_pendingResolution = PendingResolution::None;

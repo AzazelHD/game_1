@@ -700,7 +700,13 @@ Release, and manual UI/save checks are reported separately.
 
 This expands milestone C. Enemy skill casting was deferred in `AGENTS.md`
 section 10, but the user explicitly requested milestone C. The enemy skill
-list already exists on authored unit data, but the current AI cannot execute it.
+list already exists on authored unit data.
+
+**In progress:** the live enemy turn has an experimental offensive skill
+selector and shares player skill playback. Selection tests pass, but full
+turn-resolution, event, camera and interactive coverage is still outstanding.
+The detailed baseline and acceptance steps below remain useful; see
+`CONTINUE_TOMORROW.md` for current limitations and the next work.
 
 ### 12.1 Intended first playable scope
 

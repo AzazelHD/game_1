@@ -13,6 +13,7 @@
 #include "systems/AudioManager.h"
 #include "systems/QuestLog.h"
 #include "systems/PartyContext.h"
+#include "ai/EnemyAI.h"
 #include "ui/UIKeyRepeat.h"
 #include "ui/UITheme.h"
 #include "ui/UnitPortrait.h"
@@ -1048,6 +1049,88 @@ namespace
                 "area skill camera did not follow selected target");
     }
 
+    void testEnemySelectsLegalAuthoredOffensiveSkill()
+    {
+        Grid grid(5, 5);
+        TileMapData mapData;
+        mapData.width = 5;
+        mapData.height = 5;
+        mapData.tileWidth = 64;
+        mapData.tileHeight = 32;
+        mapData.layers.emplace_back();
+        BattleMap map;
+        require(map.buildFrom(mapData), "enemy skill map failed to build");
+        UnitData enemyData;
+        enemyData.team = 1;
+        enemyData.maxMp = 8;
+        enemyData.skillIds = {"thunder_jolt"};
+        Unit enemy(enemyData, RaceData{}, GenderData{}, Vec2i{0, 0});
+        UnitData targetData;
+        targetData.team = 0;
+        Unit target(targetData, RaceData{}, GenderData{}, Vec2i{2, 0});
+        const auto basic = SkillData::makeBasicAttack();
+        SkillData jolt = SkillLoader::load("assets/skills/thunder_jolt.json");
+        std::unordered_map<std::string, SkillData> skills{{jolt.id, jolt}};
+        std::vector<Unit *> units{&enemy, &target};
+        const SkillData *selected = EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, skills, basic);
+        require(selected && selected->id == "thunder_jolt", "enemy did not choose legal ranged skill");
+        require(EnemyAI::chooseOffensiveSkill(enemy, nullptr, grid, map, units, skills, basic) == nullptr,
+                "enemy selected a skill without a target");
+        const auto plan = EnemyAI::planTurn(enemy, grid, map, units, &skills, &basic);
+        require(plan.target == &target && !plan.wantsToMove,
+                "enemy moved needlessly despite having a useful ranged skill");
+        enemy.setCurrentMp(0);
+        require(EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, skills, basic) == nullptr,
+                "enemy selected unaffordable skill");
+        enemy.setCurrentMp(8);
+        target.setPosition(Vec2i{4, 0});
+        require(EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, skills, basic) == nullptr,
+                "enemy selected out-of-range skill");
+        target.setPosition(Vec2i{2, 0});
+        target.kill();
+        require(EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, skills, basic) == nullptr,
+                "enemy selected skill for a dead target");
+        Unit ally(enemyData, RaceData{}, GenderData{}, Vec2i{2, 0});
+        require(EnemyAI::chooseOffensiveSkill(enemy, &ally, grid, map, units, skills, basic) == nullptr,
+                "enemy selected offensive skill against an ally");
+        Unit anotherTarget(targetData, RaceData{}, GenderData{}, Vec2i{2, 0});
+        enemy.setCurrentMp(jolt.mpCost);
+        require(EnemyAI::chooseOffensiveSkill(enemy, &anotherTarget, grid, map, units, skills, basic) != nullptr,
+                "enemy could not use skill with exactly enough MP");
+        enemy.setMajorAction(MajorAction::Attack);
+        require(EnemyAI::chooseOffensiveSkill(enemy, &anotherTarget, grid, map, units, skills, basic) == nullptr,
+                "enemy selected skill after using its action");
+    }
+
+    void testEnemyAreaSkillAccountsForFriendlyFire()
+    {
+        Grid grid(5, 5);
+        TileMapData mapData;
+        mapData.width = 5;
+        mapData.height = 5;
+        mapData.tileWidth = 64;
+        mapData.tileHeight = 32;
+        mapData.layers.emplace_back();
+        BattleMap map;
+        require(map.buildFrom(mapData), "enemy area map failed to build");
+        UnitData data{};
+        data.team = 1;
+        data.skillIds = {"fireball"};
+        Unit enemy(data, RaceData{}, GenderData{}, Vec2i{0, 0});
+        Unit ally(data, RaceData{}, GenderData{}, Vec2i{2, 1});
+        data.team = 0;
+        Unit target(data, RaceData{}, GenderData{}, Vec2i{2, 0});
+        SkillData fireball = SkillLoader::load("assets/skills/fireball.json");
+        const std::unordered_map<std::string, SkillData> skills{{fireball.id, fireball}};
+        const SkillData basic = SkillData::makeBasicAttack();
+        std::vector<Unit *> units{&enemy, &target};
+        require(EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, skills, basic) != nullptr,
+                "enemy failed to select useful area skill");
+        units.push_back(&ally);
+        require(EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, skills, basic) == nullptr,
+                "enemy selected area skill with equal friendly-fire cost");
+    }
+
     void testBattleInspectionShowsLiveState()
     {
         require(SDL_Init(0), "SDL initialization failed");
@@ -1217,6 +1300,8 @@ int main(int argc, char **argv)
         testTurnFocusAndTargetTracking();
         testMovementCameraFollow();
         testAllEnemyTargets();
+        testEnemySelectsLegalAuthoredOffensiveSkill();
+        testEnemyAreaSkillAccountsForFriendlyFire();
         testBattleInspectionShowsLiveState();
         testGearCategories();
         testAudio();

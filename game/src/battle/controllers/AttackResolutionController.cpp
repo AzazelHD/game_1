@@ -22,7 +22,8 @@ namespace
     constexpr float kSkillEffectDuration = 0.4f;
 }
 
-void AttackResolutionController::prepare(Unit *active, Vec2i targetPos, Unit *directTarget, const SkillData *skill)
+void AttackResolutionController::prepare(Unit *active, Vec2i targetPos, Unit *directTarget,
+                                         const SkillData *skill, bool showPreview)
 {
     BattleState::AttackResolutionContext ctx = m_owner.makeAttackResolutionContext();
     // Must match the rule the targeting overlay was built with, otherwise the
@@ -33,7 +34,8 @@ void AttackResolutionController::prepare(Unit *active, Vec2i targetPos, Unit *di
         skill ? skill->toRangeRuleFor(active->getAtkRange(), active->getJump()) : RangeRule{};
     m_pendingAttack.begin(active, targetPos, directTarget, skill, rule,
                           ctx.grid, ctx.battleMap, ctx.session.getUnitPtrs());
-    updatePreview(active);
+    if (showPreview)
+        updatePreview(active);
 }
 
 void AttackResolutionController::cycleFocus(int delta)
@@ -73,8 +75,9 @@ void AttackResolutionController::updatePreview(Unit *active)
     ctx.damagePreview.show(*active, *focus, previewSkill, &ctx.battleMap);
 }
 
-void AttackResolutionController::beginResolution(Unit *active, const SkillData *skill)
+void AttackResolutionController::beginResolution(Unit *active, const SkillData *skill, bool enemyAction)
 {
+    m_enemyAction = enemyAction;
     if (!active)
     {
         finishResolution();
@@ -387,7 +390,15 @@ void AttackResolutionController::finishResolution()
     // result itself, so it is already current after the hits above.
     if (m_pendingAnyDied)
         ctx.eventSystem.emit(BattleTriggerType::OnUnitDeath);
+    const bool deathReported = m_pendingAnyDied;
     m_pendingAnyDied = false;
+
+    if (m_enemyAction)
+    {
+        m_enemyAction = false;
+        m_owner.finishEnemyAction(deathReported);
+        return;
+    }
 
     ctx.pendingResolution = BattleState::PendingResolution::None;
     ctx.pendingActor = nullptr;

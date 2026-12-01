@@ -29,7 +29,8 @@ public:
 
     // Builds the target/tile set for a just-confirmed move into AttackConfirm
     // (direct target or skill area) and refreshes the damage preview.
-    void prepare(Unit *active, Vec2i targetPos, Unit *directTarget, const SkillData *skill);
+    void prepare(Unit *active, Vec2i targetPos, Unit *directTarget, const SkillData *skill,
+                 bool showPreview = true);
 
     // Cycles which target in the pending set is focused (multi-target AoE).
     void cycleFocus(int delta);
@@ -40,7 +41,7 @@ public:
 
     // Rolls every target's hit/damage up front (deterministic for the rest
     // of the sequence) and starts the hit-by-hit playback.
-    void beginResolution(Unit *active, const SkillData *skill);
+    void beginResolution(Unit *active, const SkillData *skill, bool enemyAction = false);
 
     // Advances the hit-by-hit playback by one target. Each target is played in
     // two phases - see the comment on PendingHitResult::visualPlayed - so this
@@ -118,5 +119,6 @@ private:
     bool m_pendingAnyDied = false;
     bool m_advancePending = false;
     bool m_globalTargets = false;
+    bool m_enemyAction = false;
     float m_pacingScale = 1.0f;
 };

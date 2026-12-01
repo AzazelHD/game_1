@@ -336,6 +336,7 @@ public:
     // (inside BattleSession::applyDamage) and at turn start.
     void evaluateBattleResult();
     void startBattleEnd(bool playerWon);
+    void finishEnemyAction(bool deathAlreadyReported = false);
     void updatePendingBattleEnd();
     bool checkVictory() const;
     bool checkDefeat() const;
@@ -588,7 +589,6 @@ private:
     void showDialogueFromEvent(const std::string &text);
     void spawnEnemyFromEvent(const std::string &templatePath);
 
-    void finishEnemyAction();
     void resolveEnemyAttack(Unit &unit, Unit *target);
     void applyVictoryRewards();
 };
