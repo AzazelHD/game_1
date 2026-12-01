@@ -71,18 +71,8 @@ void SkillProgressionWindow::rebuildRows()
         m_rows.push_back(std::move(row));
     }
     m_focus.resetFromPointers(std::move(pointers));
-}
-
-void SkillProgressionWindow::syncSkillsClass()
-{
-    RosterUnit *unit = m_roster->findById(m_instanceId);
-    if (!unit)
-        return;
-    if (unit->skills.getBaseClass() != m_baseClass ||
-        unit->skills.getPromotion() != m_promotion)
-    {
-        unit->skills.setClass(m_baseClass, m_promotion);
-    }
+    m_scroll = PanelKit::scrollToKeepVisible(m_scroll, m_focus.getSelectedIndex(),
+                                             kVisibleRows, static_cast<int>(m_skills.size()));
 }
 
 void SkillProgressionWindow::actOnSelection()
@@ -94,8 +84,6 @@ void SkillProgressionWindow::actOnSelection()
     RosterUnit *unit = m_roster->findById(m_instanceId);
     if (!unit)
         return;
-    syncSkillsClass();
-
     const std::string &skillId = m_skills[static_cast<std::size_t>(index)]->id;
     if (m_mode == Mode::Learn)
     {
@@ -134,7 +122,6 @@ void SkillProgressionWindow::commitLearn(int index)
     RosterUnit *unit = m_roster->findById(m_instanceId);
     if (!unit)
         return;
-    syncSkillsClass();
     const std::string &skillId = m_skills[static_cast<std::size_t>(index)]->id;
     if (unit->skills.learnOrUpgrade(skillId, unit->skillPoints))
     {
@@ -156,6 +143,24 @@ void SkillProgressionWindow::cancelPending()
 
 void SkillProgressionWindow::handleInput(const Input &input)
 {
+    const RosterUnit *unit = m_roster->findById(m_instanceId);
+    if (unit && unit->baseClass != unit->skills.getBaseClass())
+    {
+        cancelPending();
+        if (input.isKeyPressed(KeyCode::Accept, false))
+            LOG_ERROR("Skills", "Cannot modify skills for roster ID %d: class data does not match", m_instanceId);
+        if (input.isKeyPressed(KeyCode::Back, false))
+            emit(UIEvent{.type = UIEventType::ActionCanceled, .windowId = id(), .actionId = ActionId::Close});
+        return;
+    }
+    if (unit && (unit->baseClass != m_baseClass || unit->skills.getPromotion() != m_promotion))
+    {
+        m_baseClass = unit->baseClass;
+        m_promotion = unit->skills.getPromotion();
+        cancelPending();
+        rebuildRows();
+        return;
+    }
     const bool up = m_upRepeat.tick(m_lastDt, input.isKeyDown(KeyCode::Up) || input.isKeyDown(KeyCode::W));
     const bool down = m_downRepeat.tick(m_lastDt, input.isKeyDown(KeyCode::Down) || input.isKeyDown(KeyCode::S));
     if (up)

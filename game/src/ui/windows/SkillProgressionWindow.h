@@ -50,7 +50,6 @@ private:
     void actOnSelection();
     void commitLearn(int index);
     void cancelPending();
-    void syncSkillsClass();
 
     const Font *m_font = nullptr;
     RosterSystem *m_roster = nullptr;

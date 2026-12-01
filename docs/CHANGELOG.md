@@ -53,7 +53,9 @@ commit date. Use `git show <hash>` for details of committed entries.
   invalid or truncated numeric values; a save/load test constructs battle
   units from their templates.
 - The skill window shows descriptions, active-slot usage and innate status,
-  and scrolls the selected row into view. Interactive verification remains open.
+  and scrolls the selected row into view. A class or promotion change cancels
+  any pending confirmation and refreshes the list without reverting the
+  roster or spending points. Interactive verification remains open.
 - Battle XP no longer discards surplus on reaching the level cap. Experience
   and skill-point capacity are checked using shared quest/battle progression;
   battle XP that cannot fit is saved for later instead of overflowing.

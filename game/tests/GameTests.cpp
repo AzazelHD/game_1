@@ -2324,6 +2324,45 @@ namespace
             require(ui.drainEvents().size() == 1, "closing skill window did not emit a UI event");
 
             ui.clear();
+            RosterUnit *changed = roster.findById(9910);
+            changed->skillPoints = 3;
+            changed->skills = SkillProgression(BaseClass::Soldier, PromotionClass::None);
+            ui.push<SkillProgressionWindow>(WindowId::PartySkills, *changed, roster);
+            press(SDL_SCANCODE_RETURN);
+            changed->baseClass = BaseClass::Mage;
+            changed->skills = SkillProgression(BaseClass::Mage, PromotionClass::None);
+            press(SDL_SCANCODE_RETURN);
+            require(changed->skills.getBaseClass() == BaseClass::Mage &&
+                        changed->skillPoints == 3 && !changed->skills.isLearned("slash"),
+                    "stale skill confirmation changed the unit's class or spent points");
+            press(SDL_SCANCODE_RETURN);
+            require(changed->skillPoints == 3 && !changed->skills.isLearned("fireball"),
+                    "refreshed class skipped skill confirmation");
+            press(SDL_SCANCODE_RETURN);
+            require(changed->skills.getBaseClass() == BaseClass::Mage && changed->skillPoints == 2 &&
+                        changed->skills.isLearned("fireball"),
+                    "refreshed skill window did not use the unit's current class");
+
+            ui.clear();
+            changed->baseClass = BaseClass::Soldier;
+            changed->skillPoints = 3;
+            changed->skills = SkillProgression(BaseClass::Soldier, PromotionClass::None);
+            ui.push<SkillProgressionWindow>(WindowId::PartySkills, *changed, roster);
+            press(SDL_SCANCODE_RETURN);
+            changed->skills.setClass(BaseClass::Soldier, PromotionClass::Knight);
+            press(SDL_SCANCODE_RETURN);
+            require(changed->skills.getPromotion() == PromotionClass::Knight &&
+                        changed->skillPoints == 3 && !changed->skills.isLearned("slash"),
+                    "stale skill confirmation reverted promotion or spent points");
+            changed->baseClass = BaseClass::Mage;
+            press(SDL_SCANCODE_RETURN);
+            require(changed->skills.getBaseClass() == BaseClass::Soldier &&
+                        changed->skills.getPromotion() == PromotionClass::Knight && changed->skillPoints == 3,
+                    "inconsistent class data was silently changed by the skill window");
+            press(SDL_SCANCODE_ESCAPE);
+            require(ui.drainEvents().size() == 1, "inconsistent class data trapped the skill window");
+
+            ui.clear();
             RosterUnit *scout = roster.findById(9910);
             scout->baseClass = BaseClass::Scout;
             scout->skills = SkillProgression(BaseClass::Scout, PromotionClass::None);

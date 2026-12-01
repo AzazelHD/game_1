@@ -64,8 +64,10 @@ headless integration test saves and reloads an equipped level-two Heal, then
 checks its availability, uncapped preview, actual healing, and MP cost in
 battle. A separate headless integration test drives the actual skill window through
 SDL input and `UIManager`: it covers learn confirmation and cancellation,
-held-key repeats, auto-equipping, equip/unequip, active-slot limits, and close
-events. This does not verify rendering, scrolling, or a full interactive
+held-key repeats, auto-equipping, equip/unequip, active-slot limits, close
+events, and stale confirmations after a class or promotion change. Such
+changes cancel confirmation and refresh the list without overwriting the
+roster. This does not verify rendering, scrolling, or a full interactive
 playthrough.
 
 Preserve the current class-restricted rules, authored one- and three-level
