@@ -15,7 +15,8 @@
 
 - [ ] Restore a readable turn-order preview in the floating battle HUD; make
       clear that future actions are estimated at full move+action cost.
-- [ ] Decide and implement enemy skill selection and tactical use.
+- [ ] Finish verifying enemy skill selection and tactical use in-game;
+      mixed offensive/supportive effects and debug/autoplay casting remain open.
 - [ ] Decide whether consumable items should be usable in battle; if so, add
       the inventory action, targeting, turn cost, and persistence.
 - [ ] Exercise campaign save/load and quest rewards end to end; decide whether

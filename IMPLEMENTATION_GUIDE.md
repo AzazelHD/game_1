@@ -295,8 +295,8 @@ fails against the stale shared engine installation. Power-loss durability is
 not yet verified. An isolated campaign test covers victory/defeat, quest
 completion, gating, partial reward delivery and save/load, and invalid world
 nodes are rejected. Battle reward integration, broader legacy compatibility and
-interactive UI still need the checks below. Milestone B is in progress;
-milestone C has not been implemented.
+interactive UI still need the checks below. Milestones B and C are in progress,
+including partial enemy skill planning and playback.
 
 ### A1. Atomic campaign load
 

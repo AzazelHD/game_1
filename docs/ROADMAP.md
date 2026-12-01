@@ -53,9 +53,9 @@ design choices and content. True hard no-go items live in
    speed, move/action/wait weights, and AI behavior. In particular, enemies
    currently exhaust movement even when they remain still; decide whether that
    should incur a movement cost rather than a wait cost.
-3. **Enemy tactical depth** — AI has movement and basic attacks, but not skill
-   selection/casting. Add enemy skill use and test positioning, targeting, MP
-   costs, and encounter balance.
+3. **Enemy tactical depth** — the animated battle path plans and casts authored
+   offensive and supportive skills; debug/autoplay remains basic-only. Finish
+   interactive verification, unsupported mixed effects and encounter balance.
 4. **Battle items decision** — equipment/inventory and shop transactions exist,
    but the battle action menu has no consumable-item action. Decide whether it
    belongs in the core loop; if it does, design item effects, targeting,
@@ -127,7 +127,7 @@ design choices and content. True hard no-go items live in
   `boss_arena` map, Bandit Chief boss + Raider reinforcements, `KillBoss`
   victory rule, turn-gated one-shot wave events (`BattleEvent.minTurn`/`once`),
   `EnemyDefinition.level` honoured via `UnitSpawn.level`. Remaining: more
-  maps, enemy skill casting, balance pass.
+  maps, interactive enemy-skill verification, balance pass.
 - **Skill meta** — passive/reaction effects and multi-cast chains remain design
   choices; active skill equip/learning and some status riders already exist.
 
@@ -162,7 +162,7 @@ design choices and content. True hard no-go items live in
    (poison/burn/stun/sleep DoT + turn locks + skill riders, slice 1),
    buffs/debuffs as statuses (slice 2), skill power scaling per level
    (slice 3), boss battle + scripted waves + enemy leveling (slice 4).
-   Remaining slices: more content, enemy skill casting, balance.
+   Remaining work: more content, enemy skill verification, balance.
 6. **M6 — Presentation/platform**: sprites, VFX, audio, onboarding polish.
 
 Presentation work can proceed alongside the core priorities above.

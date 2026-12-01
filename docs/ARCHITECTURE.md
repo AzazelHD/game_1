@@ -86,7 +86,9 @@ The game owns all domain logic:
 
 ### `ai/`
 
-- `EnemyAI`: enemy movement and attack planning/execution.
+- `EnemyAI`: deterministic movement, basic-attack and authored-skill planning;
+  animated battle playback revalidates plans and uses shared attack resolution.
+  Debug/autoplay still use the synchronous basic-attack-only path.
 
 ### `renderer/`
 
@@ -250,5 +252,7 @@ exposes only the primitives (`Renderer::getOutputSize`, `setWorldBufferSize`,
 
 1. Full smoke and regression test pass needs manual execution (see "Manual verify" items in `TODO.md`).
 2. Combat VFX uses placeholder visuals (`CombatAnimationSystem` + `CombatVfxLibrary`); real sprite art is pending.
-3. Enemy AI uses basic attacks only (no skill casting).
-4. No audio backend exists in the engine; only a persisted music-volume setting.
+3. Enemy skill planning and playback need interactive verification; mixed
+   offensive/supportive effects and debug/autoplay skill casting are unsupported.
+4. The game-side audio backend exists, but authored sounds and gameplay cues
+   remain to be integrated.
