@@ -187,8 +187,9 @@ The fixture now removes only blocking windows; 20 sanitizer repetitions and
 30 Debug repetitions of the integration test passed after this correction.
 These tests do not establish that the unfinished milestone is complete.
 No manual campaign, progression, or enemy-skill playthrough was performed.
-After `a5d4fd2`, only the Debug test target and the focused game and battle
-integration tests were rerun; Release, ASan and visual checks were not repeated.
+After `a5d4fd2`, the Debug test target was rebuilt and the full Debug suite
+passed 5/5; the game executable, Release, ASan and visual checks were not
+repeated.
 
 The ordinary game Release preset previously used stale shared installed engine
 headers. Do not overwrite the shared install to conceal that problem. This
