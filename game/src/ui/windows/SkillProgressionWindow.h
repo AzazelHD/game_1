@@ -7,9 +7,11 @@
 #include "engine/ui/FocusGroup.h"
 #include "battle/unit/SkillProgression.h"
 #include "battle/unit/UnitData.h"
+#include "data/SkillLoader.h"
 
 #include <memory>
 #include <string>
+#include <unordered_map>
 #include <vector>
 
 class Font;
@@ -58,6 +60,7 @@ private:
     PromotionClass m_promotion = PromotionClass::None;
     std::string m_name;
     std::vector<std::string> m_innateSkills;
+    std::unordered_map<std::string, SkillData> m_skillData;
     bool m_templateLoaded = false;
     Mode m_mode = Mode::Learn;
     PendingMode m_pending = PendingMode::None;

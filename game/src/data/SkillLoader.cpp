@@ -9,6 +9,11 @@
 
 using json = nlohmann::json;
 
+int SkillData::powerAtLevel(int level) const
+{
+    return level > 1 ? basePower + powerPerLevel * (level - 1) : basePower;
+}
+
 // ── Local parser helpers ─────────────────────────────────────────────────────
 static Element parseElement(const std::string &s)
 {

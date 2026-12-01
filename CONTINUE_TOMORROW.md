@@ -56,7 +56,8 @@ active-slot limits, and the numeric range and type of class, promotion, unit
 level, experience, skill levels and points. Roster IDs, party IDs, gold and
 world-node IDs are checked before integer conversion. Battle units rebuild their template-innate plus equipped
 skills on import, avoiding stale equipped abilities. The progression window has
-descriptions, active-slot information, innate indicators and scrolling. Tests
+descriptions, current and next skill power, active-slot information, innate
+indicators and scrolling. Tests
 cover invalid saves and two builds surviving disk save/load into actual
 `BattleSession`-created units from their real templates.
 The saved level-two Slash is also checked in the combat hit context. A

@@ -876,6 +876,22 @@ namespace
                 "an unaffordable skill changed progression");
     }
 
+    void testSkillLevelDescriptionsMatchCombatPower()
+    {
+        const SkillData slash = SkillLoader::load("assets/skills/slash.json");
+        require(skill_effects::describeLevelProgression(slash, 0, 3) == "Next: Lv 1 power 5",
+                "unlearned skill did not show its first-level power");
+        require(skill_effects::describeLevelProgression(slash, 2, 3) ==
+                    "Current: Lv 2 power 8 | Next: Lv 3 power 11",
+                "skill description did not show current and next combat power");
+        require(skill_effects::describeLevelProgression(slash, 3, 3) ==
+                    "Current: Lv 3 power 11 | Max level",
+                "maxed skill description offered an unavailable upgrade");
+        const SkillData valor = SkillLoader::load("assets/skills/valor.json");
+        require(skill_effects::describeLevelProgression(valor, 1, 1) == "Current: Lv 1 | Max level",
+                "non-scaling buff description implied a power upgrade");
+    }
+
     void testSkillEquipmentLimit()
     {
         SkillProgression skills(BaseClass::Scout, PromotionClass::None);
@@ -3558,6 +3574,7 @@ int main(int argc, char **argv)
         testDeferredExperienceRoundTrip();
         testInterruptedSavePreservesFile();
         testSkillPointTransactions();
+        testSkillLevelDescriptionsMatchCombatPower();
         testSkillEquipmentLimit();
         testShippedUnitSkillReferences();
         testWorldPathUsesCheapestRoute();

@@ -22,6 +22,25 @@ namespace
 
 namespace skill_effects
 {
+    std::string describeLevelProgression(const SkillData &skill, int learnedLevel, int maxLevel)
+    {
+        const bool hasPower = hasEffect(skill, SkillEffectType::Damage) ||
+                              hasEffect(skill, SkillEffectType::Heal);
+        const auto levelDescription = [&](int level)
+        {
+            std::string result = "Lv " + std::to_string(level);
+            if (hasPower)
+                result += " power " + std::to_string(skill.powerAtLevel(level));
+            return result;
+        };
+        std::string result;
+        if (learnedLevel > 0)
+            result = "Current: " + levelDescription(learnedLevel) + " | ";
+        if (learnedLevel >= maxLevel)
+            return result + "Max level";
+        return result + "Next: " + levelDescription(learnedLevel + 1);
+    }
+
     bool hasEffect(const SkillData &skill, SkillEffectType type)
     {
         for (SkillEffectType t : skill.effectTypes)

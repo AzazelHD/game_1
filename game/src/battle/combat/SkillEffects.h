@@ -48,6 +48,7 @@ namespace skill_effects
     // readout: the authored description followed by the skill's riders - the
     // stat mod it applies and the statuses it causes.
     std::string describeSkillDetail(const SkillData &skill);
+    std::string describeLevelProgression(const SkillData &skill, int learnedLevel, int maxLevel);
 
     // Just the rider half of describeSkillDetail: "ATK -2 for 3 turns  Causes:
     // Poison (2 turns, 60%)". Empty when the skill has no riders.

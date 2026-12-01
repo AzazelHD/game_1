@@ -1,5 +1,6 @@
 #include "ui/windows/SkillProgressionWindow.h"
 
+#include "battle/combat/SkillEffects.h"
 #include "config/GameConstants.h"
 #include "data/UnitLoader.h"
 #include "engine/core/Log.h"
@@ -49,6 +50,18 @@ SkillProgressionWindow::SkillProgressionWindow(WindowId id, const RosterUnit &un
     catch (const std::exception &error)
     {
         LOG_WARN("Skills", "Cannot load innate skills for %s: %s", unit.templatePath.c_str(), error.what());
+    }
+    try
+    {
+        for (SkillData &skill : SkillLoader::loadAll("assets/skills"))
+        {
+            const std::string id = skill.id;
+            m_skillData.emplace(id, std::move(skill));
+        }
+    }
+    catch (const std::exception &error)
+    {
+        LOG_ERROR("Skills", "Cannot load skill effects: %s", error.what());
     }
     rebuildRows();
 }
@@ -336,7 +349,16 @@ void SkillProgressionWindow::render(Renderer *renderer) const
                                   : innate ? "Innate: available even when unequipped."
                                            : "Equipped skills are added to innate skills.";
         renderer->renderTextInRect(m_font, skill.description + "  " + source,
-                                   Rectf{contentX + 8.0f, bannerY - 55.0f, contentW - 16.0f, 42.0f},
+                                   Rectf{contentX + 8.0f, bannerY - 55.0f, contentW - 16.0f, 24.0f},
+                                   UITheme::Info, HorizontalAlign::Left, VerticalAlign::Middle, false, false, false);
+        const auto data = m_skillData.find(skill.id);
+        const std::string progression = data == m_skillData.end()
+                                            ? "Skill effect unavailable."
+                                            : skill_effects::describeLevelProgression(
+                                                  data->second, unit ? unit->skills.levelOf(skill.id) : 0,
+                                                  skill.maxLevel);
+        renderer->renderTextInRect(m_font, progression,
+                                   Rectf{contentX + 8.0f, bannerY - 30.0f, contentW - 16.0f, 22.0f},
                                    UITheme::Info, HorizontalAlign::Left, VerticalAlign::Middle, false, false, false);
     }
     if (m_pending == PendingMode::LearnConfirm &&

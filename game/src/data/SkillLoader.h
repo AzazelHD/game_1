@@ -80,6 +80,7 @@ struct SkillData
     // SkillProgression (player units) — units without progression (enemies)
     // always fight at the authored basePower. See BattleState::makeHitContext.
     int powerPerLevel = 0;
+    [[nodiscard]] int powerAtLevel(int level) const;
 
     // Buff/debuff parameters (ignored by pure damage/heal skills):
     // statKey   — which stat the mod applies to: "attack", "defense",

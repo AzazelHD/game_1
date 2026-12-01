@@ -90,18 +90,11 @@ HitContext CombatSystem::hitContextFor(const SkillData &skill, const Unit &attac
     HitContext ctx;
     ctx.attacker = &attacker;
     ctx.target = &target;
-    ctx.basePower = skill.basePower;
+    ctx.basePower = skill.powerAtLevel(attacker.getSkillProgression().levelOf(skill.id));
     ctx.isMagical = skill.isMagical;
     ctx.element = skill.element;
     ctx.skillAccuracy = skill.skillAccuracy;
     ctx.neverMiss = skill.neverMiss;
-    // Skill-level power scaling (M5): basePower grows by the skill's
-    // `powerPerLevel` for each learned level above 1. Units without progression
-    // (JSON enemies) report level 0, so they always fight at the authored
-    // power. Shared by preview, AI and real hits.
-    const int skillLevel = attacker.getSkillProgression().levelOf(skill.id);
-    if (skillLevel > 1 && skill.powerPerLevel != 0)
-        ctx.basePower += skill.powerPerLevel * (skillLevel - 1);
     // Offensive skills profit from the defender's facing (rear = bonus,
     // front = penalty). Supportive spells on allies stay at the neutral
     // "side" rating — companions don't get flanked by a heal.

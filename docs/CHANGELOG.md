@@ -52,7 +52,8 @@ commit date. Use `git show <hash>` for details of committed entries.
 - Saved class, promotion, unit level, experience, skill levels and points reject
   invalid or truncated numeric values; a save/load test constructs battle
   units from their templates.
-- The skill window shows descriptions, active-slot usage and innate status,
+- The skill window shows descriptions, current and next combat power,
+  active-slot usage and innate status,
   and scrolls the selected row into view. A class or promotion change cancels
   any pending confirmation and refreshes the list without reverting the
   roster or spending points. Interactive verification remains open.
