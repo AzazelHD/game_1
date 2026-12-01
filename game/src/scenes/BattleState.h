@@ -364,17 +364,6 @@ private:
     // is true; world animation/VFX are not.
     bool isActionPlaying() const;
 
-#ifdef _DEBUG
-    // Autoplay state machine for player-team units (debug only).
-    enum class AutoPlayPhase
-    {
-        Idle,
-        ShowMenu,
-        MenuOpen,
-        ExecuteAction
-    };
-#endif
-
     // ── Core engine references ─────────────────────────────────────────────
     StateMachine<Scene> &m_sm;
     Renderer *m_renderer = nullptr;
@@ -442,12 +431,6 @@ private:
     bool m_battleLeaveWin = false;
 
     ScreenTransition m_transition;
-
-#ifdef _DEBUG
-    AutoPlayPhase m_autoPlayPhase = AutoPlayPhase::Idle;
-    float m_autoPlayTimer = 0.0f;
-    int m_autoPlayActionIndex = 0;
-#endif
 
     PlayerControlMode m_playerControlMode = PlayerControlMode::Human;
     HumanTurnPhase m_humanTurnPhase = HumanTurnPhase::FreeCursor;
@@ -593,6 +576,7 @@ private:
     void showDialogueFromEvent(const std::string &text);
     void spawnEnemyFromEvent(const std::string &templatePath);
 
+    void beginAutomatedTurn(Unit &unit);
     void resolveEnemyAttack(Unit &unit, const EnemyAI::EnemyTurnPlan &plan);
     void applyVictoryRewards();
 };

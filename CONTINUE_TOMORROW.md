@@ -57,7 +57,8 @@ level, experience, skill levels and points. Roster IDs, party IDs, gold and
 world-node IDs are checked before integer conversion. Battle units rebuild their template-innate plus equipped
 skills on import, avoiding stale equipped abilities. The progression window has
 descriptions, current and next skill power, active-slot information, innate
-indicators and scrolling. Tests
+indicators and scrolling. In equip mode, a learned, unequipped skill shows
+"Slots full" when no active slot is available. Tests
 cover invalid saves and two builds surviving disk save/load into actual
 `BattleSession`-created units from their real templates.
 The saved level-two Slash is also checked in the combat hit context. A
@@ -66,10 +67,12 @@ checks its availability, uncapped preview, actual healing, and MP cost in
 battle. A separate headless integration test drives the actual skill window through
 SDL input and `UIManager`: it covers learn confirmation and cancellation,
 held-key repeats, auto-equipping, equip/unequip, active-slot limits, close
-events, and stale confirmations after a class or promotion change. Such
+events, and stale confirmations after a class or promotion change. A software
+renderer test also checks that the full-slot and available-slot row displays
+differ. Such
 changes cancel confirmation and refresh the list without overwriting the
-roster. This does not verify rendering, scrolling, or a full interactive
-playthrough.
+roster. This does not verify the full visual layout, scrolling, or a full
+interactive playthrough.
 
 Preserve the current class-restricted rules, authored one- and three-level
 skills, costs, auto-equip behavior, existing investments and innate abilities;
@@ -138,9 +141,9 @@ end-to-end behavior. In particular:
    no-op avoidance, friendly fire, global effects and mixed-team splash.
    The shared resolution path avoids damage for pure debuffs; headless
    integration tests cover selection and execution.
-4. `EnemyAI::takeTurn` and debug/autoplay still use the synchronous basic-only
-   path. Ensure these paths share correct execution or explicitly report and
-   document their limitations rather than silently diverging.
+4. Debug/autoplay now uses the animated enemy planning and execution path,
+   including authored skills. The separate `EnemyAI::takeTurn` helper remains
+   synchronous and basic-only, but has no game call sites.
 5. `MovementRange::compute` uses least-cost search; a regression exercises a
    weighted route through the actual battle walk, occupancy, budget deduction,
    animation and completion callback. Movement commit rechecks the budget and
@@ -189,7 +192,9 @@ These tests do not establish that the unfinished milestone is complete.
 No manual campaign, progression, or enemy-skill playthrough was performed.
 After `a5d4fd2`, the Debug test target was rebuilt and the full Debug suite
 passed 5/5; the game executable, Release, ASan and visual checks were not
-repeated.
+repeated. After the full-slot display, turn preview, and autoplay changes,
+the Debug and isolated Release game and test targets built, and both CTest
+suites passed 5/5. These runs do not replace interactive checks.
 
 The ordinary game Release preset previously used stale shared installed engine
 headers. Do not overwrite the shared install to conceal that problem. This

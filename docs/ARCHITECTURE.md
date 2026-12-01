@@ -88,7 +88,7 @@ The game owns all domain logic:
 
 - `EnemyAI`: deterministic movement, basic-attack and authored-skill planning;
   animated battle playback revalidates plans and uses shared attack resolution.
-  Debug/autoplay still use the synchronous basic-attack-only path.
+  Autoplay uses the same planning and playback path as enemy turns.
 
 ### `renderer/`
 
@@ -253,6 +253,6 @@ exposes only the primitives (`Renderer::getOutputSize`, `setWorldBufferSize`,
 1. Full smoke and regression test pass needs manual execution (see "Manual verify" items in `TODO.md`).
 2. Combat VFX uses placeholder visuals (`CombatAnimationSystem` + `CombatVfxLibrary`); real sprite art is pending.
 3. Enemy skill planning and playback need interactive verification; mixed
-   offensive/supportive effects and debug/autoplay skill casting are unsupported.
+   offensive/supportive effects are unsupported.
 4. The game-side audio backend exists, but authored sounds and gameplay cues
    remain to be integrated.

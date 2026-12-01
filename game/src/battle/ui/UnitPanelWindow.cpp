@@ -948,6 +948,7 @@ void UnitPanelWindow::clearPanels()
     m_combatHudVisible = false;
     m_targetList.clear();
     m_targetFocused = nullptr;
+    m_upcomingTurns.clear();
 }
 
 void UnitPanelWindow::handleInput(const Input & /*input*/)
@@ -961,8 +962,7 @@ void UnitPanelWindow::update(float dt)
 
 void UnitPanelWindow::render(Renderer *renderer) const
 {
-    if (!renderer || !m_font || !m_combatHudVisible || m_hasRoster || m_deploymentMode ||
-        !m_leftUnit)
+    if (!renderer || !m_font || !m_combatHudVisible || m_hasRoster || m_deploymentMode)
         return;
 
     constexpr float kMargin = H::kMargin;
@@ -971,8 +971,40 @@ void UnitPanelWindow::render(Renderer *renderer) const
     const float viewW = GameConstants::VIEW_W;
     const float viewH = GameConstants::VIEW_H;
 
-    drawCompactActorCard(renderer, m_font, *m_leftUnit, m_actorAction,
-                         Rectf{kMargin, viewH - kMargin - kActorH, kActorW, kActorH});
+    if (m_leftUnit)
+        drawCompactActorCard(renderer, m_font, *m_leftUnit, m_actorAction,
+                             Rectf{kMargin, viewH - kMargin - kActorH, kActorW, kActorH});
+
+    std::vector<const Unit *> upcoming;
+    for (const TurnEntry &entry : m_upcomingTurns)
+    {
+        if (entry.unit && !entry.unit->isDead())
+            upcoming.push_back(entry.unit);
+        if (upcoming.size() == 4)
+            break;
+    }
+    if (!upcoming.empty())
+    {
+        constexpr float width = 300.0f;
+        constexpr float rowHeight = 24.0f;
+        const int count = static_cast<int>(upcoming.size());
+        const Rectf panel{viewW - kMargin - width, kMargin, width,
+                          28.0f + static_cast<float>(count) * rowHeight};
+        renderer->setDrawColor(kSurface);
+        renderer->fillRect(panel);
+        drawText(renderer, m_font, "Turns: full move + action",
+                 Rectf{panel.x + 10.0f, panel.y + 2.0f, panel.w - 20.0f, 24.0f}, kMuted);
+        for (int i = 0; i < count; ++i)
+        {
+            const Unit *unit = upcoming[static_cast<std::size_t>(i)];
+            const float y = panel.y + 28.0f + static_cast<float>(i) * rowHeight;
+            renderer->setDrawColor(teamAccent(unit->getTeam()));
+            renderer->fillRect(Rectf{panel.x + 10.0f, y + 4.0f, 4.0f, rowHeight - 8.0f});
+            drawText(renderer, m_font, std::to_string(i + 1) + ". " + unit->getName(),
+                     Rectf{panel.x + 22.0f, y, panel.w - 32.0f, rowHeight},
+                     i == 0 ? UITheme::Gold : UITheme::Text);
+        }
+    }
 
     if (!m_targetList.empty() || m_rightUnit)
     {

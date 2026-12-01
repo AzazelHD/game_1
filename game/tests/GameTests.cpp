@@ -6,6 +6,7 @@
 #include "battle/map/Grid.h"
 #include "battle/map/Pathfinder.h"
 #include "battle/unit/Unit.h"
+#include "battle/ui/UnitPanelWindow.h"
 #include "data/SkillLoader.h"
 #include "data/SaveManager.h"
 #include "data/UnitLoader.h"
@@ -2607,6 +2608,75 @@ namespace
         liveMenu.uiManager.popById(WindowId::BattleDialog);
         liveMenu.uiManager.popById(WindowId::BattleDeploymentConfirm);
         deployment.flowPhase = BattleState::BattleFlowPhase::Combat;
+#if defined(_DEBUG)
+        liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 0},
+                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 0}, .team = 2}});
+        actor = liveCtx.session.getCurrentUnit();
+        live.update(0.f);
+        live.update(2.f);
+        live.update(0.f);
+        SDL_Event toggle{};
+        toggle.type = SDL_EVENT_KEY_DOWN;
+        toggle.key.scancode = SDL_SCANCODE_F12;
+        require(SDL_PushEvent(&toggle) && Input::instance().pollEvents(), "could not toggle autoplay");
+        require(Input::instance().isKeyPressed(KeyCode::DebugToggle), "autoplay toggle key mapping differs");
+        live.handleInput();
+        toggle.type = SDL_EVENT_KEY_UP;
+        require(SDL_PushEvent(&toggle) && Input::instance().pollEvents(), "could not release autoplay toggle");
+        require(liveCtx.pendingResolution == BattleState::PendingResolution::EnemyAction,
+                "autoplay bypassed the skill planning and playback pipeline");
+        toggle.type = SDL_EVENT_KEY_DOWN;
+        require(SDL_PushEvent(&toggle) && Input::instance().pollEvents(), "could not retry autoplay toggle");
+        live.handleInput();
+        toggle.type = SDL_EVENT_KEY_UP;
+        require(SDL_PushEvent(&toggle) && Input::instance().pollEvents(), "could not release autoplay retry");
+        require(live.makeHumanTurnContext().controlMode == BattleState::PlayerControlMode::AI,
+                "control switched in the middle of an automated action");
+        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::ResolvingHits; ++i)
+            live.update(0.1f);
+        require(liveCtx.pendingResolution == BattleState::PendingResolution::ResolvingHits &&
+                    liveMenu.attackResolution.pendingSkillId() == "thunder_jolt",
+                "autoplay did not choose the available skill");
+        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::None; ++i)
+            live.update(0.1f);
+        require(liveCtx.pendingResolution == BattleState::PendingResolution::None &&
+                    actor->getMajorAction() == MajorAction::Skill && actor->getCurrentMp() == 4 &&
+                    liveCtx.session.getCurrentUnit() == liveCtx.session.getUnitPtrs()[1],
+                "autoplay skill did not spend resources and advance exactly once");
+        {
+            auto &testSkills = const_cast<std::unordered_map<std::string, SkillData> &>(liveCtx.skillDB);
+            SkillData &basic = testSkills.at("basic_attack");
+            const bool originalNeverMiss = basic.neverMiss;
+            basic.neverMiss = true;
+            liveCtx.session.init({UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{0, 0}, .team = 0},
+                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0}, .team = 2},
+                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 4}, .team = 2}});
+            Unit *victim = liveCtx.session.getUnitPtrs()[1];
+            victim->setCurrentHp(1);
+            int autoplayDeaths = 0;
+            BattleDefinition deathEvents;
+            deathEvents.events.push_back(BattleEvent{
+                .trigger = BattleTriggerType::OnUnitDeath,
+                .actions = {BattleEventAction{.type = BattleActionType::PlayAnimation, .text = "death"}}});
+            liveCtx.eventSystem.initialize(deathEvents, BattleEventSystem::Callbacks{
+                .playAnimation = [&autoplayDeaths](const std::string &) { ++autoplayDeaths; }});
+            live.processCurrentTurn();
+            for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::None; ++i)
+                live.update(0.1f);
+            basic.neverMiss = originalNeverMiss;
+            require(victim->isDead() && autoplayDeaths == 1,
+                    "autoplay basic attack did not report the enemy death exactly once");
+        }
+        liveCtx.floatingText.clear();
+        toggle.type = SDL_EVENT_KEY_DOWN;
+        require(SDL_PushEvent(&toggle) && Input::instance().pollEvents(), "could not return to human control");
+        live.handleInput();
+        toggle.type = SDL_EVENT_KEY_UP;
+        require(SDL_PushEvent(&toggle) && Input::instance().pollEvents(), "could not release control toggle");
+        liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 2},
+                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 0}, .team = 0}});
+        actor = liveCtx.session.getUnitPtrs()[0];
+#endif
         liveCtx.pendingActor = actor;
         liveCtx.pendingResolution = BattleState::PendingResolution::EnemyAction;
         liveCtx.turnState = BattleState::TurnState::WaitingForAnimation;
@@ -3408,7 +3478,7 @@ namespace
 
     void testBattleInspectionShowsLiveState()
     {
-        require(SDL_Init(0), "SDL initialization failed");
+        require(SDL_Init(SDL_INIT_EVENTS), "SDL initialization failed");
         require(TTF_Init(), "font initialization failed");
         {
             std::unique_ptr<SDL_Surface, decltype(&SDL_DestroySurface)> surface(
@@ -3477,6 +3547,91 @@ namespace
             require(poisoned != injured, "battle inspection hid the active status");
             unit.applyStatMod(StatKind::Attack, 9, 3);
             require(render() != poisoned, "battle inspection hid the temporary stat modifier");
+
+            UnitData otherData = data;
+            otherData.name = "Enemy";
+            Unit other(otherData, getRaceData(data.race), getGenderData(data.gender), Vec2i{1, 0});
+            UnitPanelWindow panel(WindowId::BattleUnitPanel);
+            panel.setFont(font.get());
+            panel.setSingle(&unit);
+            panel.setCombatHudVisible(true);
+            const auto renderQueue = [&]()
+            {
+                renderer.clear(Color{0, 0, 0, 255});
+                panel.render(&renderer);
+                renderer.present();
+                const auto *pixels = static_cast<const unsigned char *>(surface->pixels);
+                std::vector<unsigned char> region;
+                for (int y = 10; y < 150; ++y)
+                {
+                    const auto *begin = pixels + y * surface->pitch + 960 * 4;
+                    region.insert(region.end(), begin, begin + 310 * 4);
+                }
+                return region;
+            };
+            const auto noQueue = renderQueue();
+            panel.setUpcomingTurns({TurnEntry{&unit, 0.f}, TurnEntry{&other, 1.f}});
+            const auto queue = renderQueue();
+            require(queue != noQueue, "combat HUD did not render the upcoming turns");
+            other.kill();
+            panel.setUpcomingTurns({TurnEntry{&unit, 0.f}, TurnEntry{&other, 1.f}});
+            const auto defeatedTurn = renderQueue();
+            panel.setUpcomingTurns({TurnEntry{&unit, 0.f}});
+            require(renderQueue() == defeatedTurn, "combat HUD showed a defeated unit as an upcoming turn");
+            panel.setUpcomingTurns({});
+            require(renderQueue() == noQueue, "combat HUD retained a cleared turn preview");
+
+            RosterUnit scout;
+            scout.instanceId = 9911;
+            scout.templatePath = "assets/units/soldier.json";
+            scout.baseClass = BaseClass::Scout;
+            scout.skills = SkillProgression(BaseClass::Scout, PromotionClass::None);
+            int points = 6;
+            for (const char *id : {"slash", "fireball", "valor", "sunder", "venom_strike", "thunder_jolt"})
+                require(scout.skills.learnOrUpgrade(id, points), "could not prepare skill display test");
+            for (const char *id : {"slash", "fireball", "valor", "sunder", "venom_strike"})
+                require(scout.skills.equip(id), "could not fill skill display slots");
+            RosterSystem roster;
+            roster.setUnits({scout});
+            SkillProgressionWindow skills(WindowId::PartySkills, *roster.findById(9911), roster);
+            skills.setFont(font.get());
+            const auto press = [&](SDL_Scancode code)
+            {
+                SDL_Event event{};
+                event.type = SDL_EVENT_KEY_DOWN;
+                event.key.scancode = code;
+                require(SDL_PushEvent(&event), "could not queue skill display input");
+                Input &input = Input::instance();
+                require(input.pollEvents(), "unexpected quit while testing skill display");
+                skills.update(0.016f);
+                skills.handleInput(input);
+                event.type = SDL_EVENT_KEY_UP;
+                require(SDL_PushEvent(&event), "could not release skill display input");
+                require(input.pollEvents(), "unexpected quit while releasing skill display input");
+                skills.update(0.016f);
+                skills.handleInput(input);
+            };
+            press(SDL_SCANCODE_TAB);
+            for (int i = 0; i < 5; ++i)
+                press(SDL_SCANCODE_DOWN);
+            const auto renderSkillAction = [&]()
+            {
+                renderer.clear(Color{0, 0, 0, 255});
+                skills.render(&renderer);
+                renderer.present();
+                const auto *pixels = static_cast<const unsigned char *>(surface->pixels);
+                std::vector<unsigned char> region;
+                for (int y = 292; y < 322; ++y)
+                {
+                    const auto *begin = pixels + y * surface->pitch + 1086 * 4;
+                    region.insert(region.end(), begin, begin + 118 * 4);
+                }
+                return region;
+            };
+            const auto fullSlots = renderSkillAction();
+            require(roster.findById(9911)->skills.unequip("slash"), "could not free skill display slot");
+            require(renderSkillAction() != fullSlots,
+                    "skill window did not indicate that active slots were full");
         }
         TTF_Quit();
         SDL_Quit();

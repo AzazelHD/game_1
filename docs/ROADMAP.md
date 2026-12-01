@@ -47,14 +47,13 @@ design choices and content. True hard no-go items live in
    Campaign saves include the world node; battle save/load functions exist but
    are not wired into a player-facing battle save/resume flow. Decide whether
    that flow is needed for the intended slice.
-2. **Readable turn economy** — bring a turn-order preview back to the current
-   floating combat HUD and make its assumption explicit: future turns are
-   estimated at full move+action cost until the unit actually acts. Balance
+2. **Readable turn economy** — the floating combat HUD now shows a turn-order
+   preview estimated at full move+action cost. Check its presentation in-game and balance
    speed, move/action/wait weights, and AI behavior. In particular, enemies
    currently exhaust movement even when they remain still; decide whether that
    should incur a movement cost rather than a wait cost.
-3. **Enemy tactical depth** — the animated battle path plans and casts authored
-   offensive and supportive skills; debug/autoplay remains basic-only. Finish
+3. **Enemy tactical depth** — the animated battle and autoplay paths plan and cast authored
+   offensive and supportive skills. Finish
    interactive verification, unsupported mixed effects and encounter balance.
 4. **Battle items decision** — equipment/inventory and shop transactions exist,
    but the battle action menu has no consumable-item action. Decide whether it

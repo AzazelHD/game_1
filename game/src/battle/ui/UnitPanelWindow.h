@@ -48,6 +48,7 @@ public:
     // target), plus the one currently focused by Q/E. The combat HUD lists
     // them in the bottom-right target panel.
     void setTargetList(std::vector<const Unit *> targets, const Unit *focused);
+    void setUpcomingTurns(const std::vector<TurnEntry> &turns) { m_upcomingTurns = turns; }
     // Combat HUD visibility: hidden during walk/attack/skill playback so the
     // battlefield is completely clean.
     void setCombatHudVisible(bool visible) { m_combatHudVisible = visible; }
@@ -86,6 +87,7 @@ private:
     bool m_combatHudVisible = false;
     bool m_selectingTarget = false;
     std::vector<const Unit *> m_targetList;
+    std::vector<TurnEntry> m_upcomingTurns;
     const Unit *m_targetFocused = nullptr;
     std::vector<const Unit *> m_deploymentEnemies;
     // Enemy whose card currently fills the right rail's card stage. Kept

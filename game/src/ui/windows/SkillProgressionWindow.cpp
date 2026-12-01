@@ -268,6 +268,9 @@ void SkillProgressionWindow::render(Renderer *renderer) const
         const int learned = unit ? unit->skills.levelOf(skill.id) : 0;
         const bool maxed = learned >= skill.maxLevel;
         const bool equipped = unit && unit->skills.isEquipped(skill.id);
+        const bool slotsFull = unit &&
+                               static_cast<int>(unit->skills.equippedActive().size()) >=
+                                   unit->skills.activeEquipLimit();
 
         if (selected || rowPending)
         {
@@ -304,7 +307,7 @@ void SkillProgressionWindow::render(Renderer *renderer) const
             }
             else if (learned > 0)
             {
-                rightText = "Equip";
+                rightText = slotsFull ? "Slots full" : "Equip";
             }
         }
         else if (rowPending)
@@ -326,9 +329,9 @@ void SkillProgressionWindow::render(Renderer *renderer) const
         {
             const bool canAfford = unit && unit->skills.canLearnOrUpgrade(skill.id, unit->skillPoints);
             const Color rightColor = equipped           ? kEquippedColor
-                                     : maxed            ? kLearnedColor
                                      : rowPending       ? UITheme::Gold
-                                     : (m_mode == Mode::Equip) ? UITheme::Text
+                                     : (m_mode == Mode::Equip) ? (slotsFull ? kDisabledColor : UITheme::Text)
+                                     : maxed            ? kLearnedColor
                                      : canAfford         ? UITheme::Text
                                                          : kDisabledColor;
             renderer->renderTextInRect(m_font, rightText,

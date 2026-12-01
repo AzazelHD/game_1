@@ -9,6 +9,9 @@ commit date. Use `git show <hash>` for details of committed entries.
 
 ## Unreleased — enemy skills work in progress
 
+- The floating combat HUD shows upcoming turns and labels its full move+action
+  estimate. Autoplay now shares enemy planning and animated skill playback;
+  basic-attack deaths of non-player units emit the death event once.
 - Enemy targeting rejects units no longer present, considers currently legal
   skill targets, caps expected damage at remaining HP and uses stable tile
   tie-breaking. When its preferred target cannot be attacked, an enemy can

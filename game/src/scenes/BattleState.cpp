@@ -1194,6 +1194,12 @@ void BattleState::handleInput()
     // 2. Toggle AI / Human control
     if (input.isKeyPressed(KeyCode::DebugToggle))
     {
+        if (m_pendingResolution != PendingResolution::None || isActionPlaying())
+        {
+            LOG_INFO("Battle", "Cannot switch control while an action is playing");
+            Input::instance().consumeKey(KeyCode::DebugToggle);
+            return;
+        }
         if (m_playerControlMode == PlayerControlMode::AI)
         {
             m_playerControlMode = PlayerControlMode::Human;
@@ -1204,15 +1210,12 @@ void BattleState::handleInput()
             m_playerControlMode = PlayerControlMode::AI;
             LOG_INFO("Battle", "Switched to AI control (immediate takeover)");
             Unit *active = m_session.getCurrentUnit();
-            if (active && active->getTeam() == 0 && !active->isDead())
+            if (active && active->getTeam() == 0 && !active->isDead() &&
+                m_turnState == TurnState::ProcessingTurn)
             {
                 m_battleMenu.closeAllMenus();
                 m_humanTurnPhase = HumanTurnPhase::ActionMenu;
-                EnemyAI::takeTurn(*active, m_grid, m_battleMap, m_session.getUnitPtrs(),
-                                  basicAttackSkill());
-                m_cursor.setPosition(active->getPosition());
-                m_turnTimer = 0.15f;
-                m_turnState = TurnState::WaitingForAnimation;
+                beginAutomatedTurn(*active);
             }
         }
     }
@@ -1328,31 +1331,6 @@ void BattleState::update(float dt)
     // input rather than letting the next unit start behind the pause.
     if (m_battleEndPending)
         return;
-
-#ifdef _DEBUG
-    if (m_autoPlayPhase == AutoPlayPhase::ShowMenu)
-    {
-        Unit *active = m_session.getCurrentUnit();
-        if (active)
-        {
-            int action = m_autoPlayActionIndex;
-            if (action == 0 || action == 1) // Move or Attack — let the AI do its thing
-            {
-                EnemyAI::takeTurn(*active, m_grid, m_battleMap, m_session.getUnitPtrs(),
-                                  basicAttackSkill());
-                m_cursor.setPosition(active->getPosition());
-                m_turnTimer = 0.15f;
-                m_turnState = TurnState::WaitingForAnimation;
-            }
-            else // Wait — true Wait, does NOT touch movement points or major action
-            {
-                advanceToNextUnit();
-                m_turnState = TurnState::Idle;
-            }
-        }
-        m_autoPlayPhase = AutoPlayPhase::Idle;
-    }
-#endif
 
     // ── Human control phases ────────────────────────────────────────────
     if (m_playerControlMode == PlayerControlMode::Human &&
@@ -1747,54 +1725,35 @@ void BattleState::processCurrentTurn()
                                ? m_battleMap.at(turnPos.x, turnPos.y).height : 0;
     m_battleCamera.startTurnFocus(turnPos, turnHeight, active->getTeam() == 0);
 
-    if (active->getTeam() != 0) // Enemies
+    if (active->getTeam() != 0 || m_playerControlMode == PlayerControlMode::AI)
     {
-        const EnemyDecision decision = EnemyTurnController::chooseAction(m_session, active);
-
-        m_pendingResolution = PendingResolution::EnemyAction;
-        m_pendingActor = active;
-        m_pendingTarget = decision.target;
-        m_pendingEnemyAliveBefore = decision.playersAliveBefore;
-        m_enemyActionResolved = false;
-        m_enemyActCommitted = false;
-        m_pendingActionLabel = "Attack";
-        m_topBattleText = m_pendingActionLabel;
-
-        m_turnTimer = 0.5f;
-        m_turnState = TurnState::WaitingForAnimation;
+        beginAutomatedTurn(*active);
         return;
     }
-    else // Player team (team 0)
-    {
-        m_humanTurnPhase = HumanTurnPhase::FreeCursor;
-        m_cursor.setPosition(active->getPosition());
-        if (m_playerControlMode == PlayerControlMode::AI)
-        {
-#ifdef _DEBUG
-            int actionIndex = EnemyAI::chooseAction(*active, m_grid, m_battleMap, m_session.getUnitPtrs(),
-                                                   basicAttackSkill());
-            m_autoPlayActionIndex = actionIndex;
-            m_autoPlayPhase = AutoPlayPhase::ShowMenu;
-            m_autoPlayTimer = 0.1f;
-            m_turnState = TurnState::ProcessingTurn;
-            LOG_INFO("Battle", "AI autoplay: %s will choose action %d", active->getName().c_str(), actionIndex);
-#else
-            m_turnState = TurnState::ProcessingTurn;
-#endif
-        }
-        else // Human
-        {
-            // The unit's menu opens immediately — no need to Enter on it
-            // first. Esc from the fresh menu drops to the free cursor for
-            // inspecting, Enter on the unit reopens it. Consuming Accept
-            // swallows a press held over from the previous turn so it can't
-            // instantly fire a menu row.
-            m_cursor.setPosition(active->getPosition());
-            m_humanTurnPhase = HumanTurnPhase::ActionMenu;
-            openBattleMenu(canActiveUnitMove(), !active->hasActed(), true, KeyCode::Accept);
-            m_turnState = TurnState::ProcessingTurn;
-        }
-    }
+    // The unit's menu opens immediately — no need to Enter on it
+    // first. Esc from the fresh menu drops to the free cursor for
+    // inspecting, Enter on the unit reopens it. Consuming Accept
+    // swallows a press held over from the previous turn so it can't
+    // instantly fire a menu row.
+    m_cursor.setPosition(active->getPosition());
+    m_humanTurnPhase = HumanTurnPhase::ActionMenu;
+    openBattleMenu(canActiveUnitMove(), !active->hasActed(), true, KeyCode::Accept);
+    m_turnState = TurnState::ProcessingTurn;
+}
+
+void BattleState::beginAutomatedTurn(Unit &unit)
+{
+    const EnemyDecision decision = EnemyTurnController::chooseAction(m_session, &unit);
+    m_pendingResolution = PendingResolution::EnemyAction;
+    m_pendingActor = &unit;
+    m_pendingTarget = decision.target;
+    m_pendingEnemyAliveBefore = decision.playersAliveBefore;
+    m_enemyActionResolved = false;
+    m_enemyActCommitted = false;
+    m_pendingActionLabel = "Attack";
+    m_topBattleText = m_pendingActionLabel;
+    m_turnTimer = 0.5f;
+    m_turnState = TurnState::WaitingForAnimation;
 }
 
 bool BattleState::isHumanTurn() const
@@ -1876,6 +1835,8 @@ void BattleState::resolveEnemyAttack(Unit &unit, const EnemyAI::EnemyTurnPlan &p
         // Apply through the session so victory/defeat and death detection
         // stay in sync with the player's path.
         m_session.applyDamage(*atk.target, atk.result);
+        if (atk.target->isDead() && atk.target->getTeam() != 0)
+            m_eventSystem.emit(BattleTriggerType::OnUnitDeath);
 
         if (atk.result.hit)
         {
@@ -2205,9 +2166,15 @@ void BattleState::syncUnitPanelWindow()
         target = m_hoveredUnit;
     }
 
+    const bool modalOverlay = m_battleMenu.hasInspectWindowOpen() ||
+                              m_uiManager.hasWindow(WindowId::BattleSystemMenu);
+    const bool showCombatHud = m_flowPhase == BattleFlowPhase::Combat &&
+                               !isActionPlaying() && !modalOverlay;
     if (!actor || actor->isDead())
     {
-        m_unitPanelWindow->clearPanels();
+        m_unitPanelWindow->setSingle(nullptr);
+        m_unitPanelWindow->setUpcomingTurns(m_session.getPreview());
+        m_unitPanelWindow->setCombatHudVisible(showCombatHud);
         return;
     }
 
@@ -2242,10 +2209,8 @@ void BattleState::syncUnitPanelWindow()
                                            m_damagePreview.predictedDamage(),
                                            m_damagePreview.hitChance(),
                                            m_damagePreview.dealsDamage());
-    const bool modalOverlay = m_battleMenu.hasInspectWindowOpen() ||
-                              m_uiManager.hasWindow(WindowId::BattleSystemMenu);
-    m_unitPanelWindow->setCombatHudVisible(m_flowPhase == BattleFlowPhase::Combat &&
-                                           !isActionPlaying() && !modalOverlay);
+    m_unitPanelWindow->setUpcomingTurns(m_session.getPreview());
+    m_unitPanelWindow->setCombatHudVisible(showCombatHud);
 }
 
 void BattleState::renderRails()

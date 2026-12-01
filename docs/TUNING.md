@@ -57,7 +57,7 @@ Rail width lives in `Tuning::Layout`; the card's internal proportions live in
 | Change the briefing spacing            | `Rails::Deployment::kBriefingLineHeight`, `kBriefingIndent`, `kBriefingGap` | Dormant: the current right rail is art-only; the briefing is still built for future rail content. |
 | Change the roster hint strip           | `Rails::Deployment::kIndexHintHeight` | Footer strip holding "Q/E cycle · Enter place". |
 | Change the deployed-portrait dim             | `Rails::kPlacedPortraitDarken` | Black overlay alpha on an already-deployed unit's sprite on the combat unit card. |
-| Change turn-queue look                       | `Rails::kQueueTop`, `kQueueRowMinHeight`, `kQueueRowMaxHeight`, `kQueueSpriteDiameter`, `kQueueEntryLimit`, `kQueueGlowLayers`, `kQueueGlowSpread`, `kQueueGlowAlpha`, `kQueueActingFillAlpha` | Dormant in the current full-window HUD; kept for the future constant turn-order overlay. |
+| Change turn-queue look                       | `UnitPanelWindow.cpp`, floating combat HUD | The combat preview's width, row height and row count are local to its render function. The `Rails::kQueue*` settings apply only to the dormant rail version. |
 | Change the rail card margins                 | `Rails::kContentInset`, `kCardTop`, `kCardPadding` | Inset from the rail edge, minimum top margin, inner padding. |
 
 Deployment cards are centred vertically in the rail. The roster is a finite
