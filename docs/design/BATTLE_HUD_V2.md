@@ -31,8 +31,9 @@ framed rails.
 > invalid/no-target cast keeps the existing red error flash. During a
 > walk/attack/skill (`BattleState::isActionPlaying()`) all HUD, cursor, tile
 > highlights and the damage preview are hidden; world VFX and floating damage
-> numbers remain. The turn queue is not part of the current floating HUD (a
-> future constant overlay). The deployment right rail is now a large
+> numbers remain. The floating HUD now includes a turn-order preview; its
+> readability and placement still need manual verification. The deployment
+> right rail is now a large
 > selected-unit art placeholder; enemy hover/list/briefing is deferred.
 > The rail-based combat diagrams in sections 3–4 are retained as historical
 > decision material.
@@ -45,7 +46,7 @@ framed rails.
    disappearing or changing height under the cursor. Freeze the slot heights,
    keep the selected card in the centre slot, and let the ±2 window stop at the
    ends instead of sliding the card around.
-2. **The real fix for `need.md` is to take the action/skill menu out of the
+2. **The layout fix is to take the action/skill menu out of the
    rail.** The docked menu is ~187 px wide, leaving ~131 px for the label. Every
    `Name (MP:n)` gets ellipsised and the MP cost is the first thing the ellipsis
    eats. The popup gives the label column its own width, with the cost in a

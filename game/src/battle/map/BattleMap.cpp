@@ -200,6 +200,27 @@ void BattleMap::clear() noexcept
     enemySpawnsByTeam.clear();
 }
 
+bool BattleMap::restore(const Snapshot &snapshot) noexcept
+{
+    if (snapshot.cols != m_cols || snapshot.rows != m_rows ||
+        snapshot.tiles.size() != m_tiles.size())
+        return false;
+    for (std::size_t i = 0; i < snapshot.tiles.size(); ++i)
+    {
+        const GameTile &saved = snapshot.tiles[i];
+        const GameTile &loaded = m_tiles[i];
+        if (saved.col != loaded.col || saved.row != loaded.row)
+            return false;
+    }
+    for (std::size_t i = 0; i < snapshot.tiles.size(); ++i)
+    {
+        m_tiles[i].height = snapshot.tiles[i].height;
+        m_tiles[i].classFlags = snapshot.tiles[i].classFlags;
+        m_tiles[i].impassable = snapshot.tiles[i].impassable;
+    }
+    return true;
+}
+
 bool BattleMap::isValid(int col, int row) const noexcept
 {
     return col >= 0 && col < m_cols && row >= 0 && row < m_rows;

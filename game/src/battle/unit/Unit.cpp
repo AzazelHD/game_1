@@ -47,6 +47,93 @@ Unit::Unit(const UnitData &data, const RaceData &raceData, const GenderData &gen
     m_moveRangeLeft = getMoveRange();
 }
 
+Unit::Snapshot Unit::snapshot() const
+{
+    return Snapshot{
+        .data = m_data,
+        .innateSkillIds = m_innateSkillIds,
+        .bonuses = m_bonuses,
+        .currentHp = m_currentHp,
+        .currentMp = m_currentMp,
+        .exp = m_exp,
+        .skillPoints = m_skillPoints,
+        .growthAccumulators = {m_hpGrowthAcc, m_mpGrowthAcc, m_attackGrowthAcc,
+                               m_defenseGrowthAcc, m_magicGrowthAcc, m_magicDefGrowthAcc,
+                               m_speedGrowthAcc, m_evasionGrowthAcc},
+        .position = m_position,
+        .facing = m_facing,
+        .waitTime = m_waitTime,
+        .moveRangeLeft = m_moveRangeLeft,
+        .majorAction = m_majorAction,
+        .state = m_state,
+        .rosterInstanceId = m_rosterInstanceId,
+        .statMods = m_statMods,
+        .statuses = m_statuses,
+        .actions = m_actions,
+        .skills = m_skills,
+        .skillProgression = m_skillProgression,
+        .templatePath = m_templatePath,
+        .critical = m_critical,
+        .boss = m_boss,
+        .disappearOnDeath = m_disappearOnDeath,
+    };
+}
+
+bool Unit::restoreSnapshot(const Snapshot &snapshot)
+{
+    if (snapshot.templatePath.empty() || snapshot.data.level < 1 ||
+        snapshot.currentHp < 0 ||
+        snapshot.currentHp > snapshot.data.maxHp + snapshot.bonuses.maxHp + gearModifiers().maxHp ||
+        snapshot.currentMp < 0 ||
+        snapshot.currentMp > snapshot.data.maxMp + snapshot.bonuses.maxMp + gearModifiers().maxMp ||
+        snapshot.moveRangeLeft < 0 ||
+        snapshot.moveRangeLeft > snapshot.data.moveRange + snapshot.bonuses.moveRange + gearModifiers().moveRange ||
+        snapshot.exp < 0 || snapshot.skillPoints < 0 ||
+        !snapshot.skillProgression.isValid())
+        return false;
+
+    for (float accumulator : snapshot.growthAccumulators)
+        if (!std::isfinite(accumulator) || accumulator < 0.0f || accumulator >= 1.0f)
+            return false;
+    for (const TemporaryStatMod &mod : snapshot.statMods)
+        if (mod.turnsRemaining <= 0)
+            return false;
+    for (const ActiveStatus &status : snapshot.statuses)
+        if (status.turnsRemaining <= 0)
+            return false;
+
+    m_data = snapshot.data;
+    m_innateSkillIds = snapshot.innateSkillIds;
+    m_bonuses = snapshot.bonuses;
+    m_currentHp = snapshot.currentHp;
+    m_currentMp = snapshot.currentMp;
+    m_exp = snapshot.exp;
+    m_skillPoints = snapshot.skillPoints;
+    m_hpGrowthAcc = snapshot.growthAccumulators[0];
+    m_mpGrowthAcc = snapshot.growthAccumulators[1];
+    m_attackGrowthAcc = snapshot.growthAccumulators[2];
+    m_defenseGrowthAcc = snapshot.growthAccumulators[3];
+    m_magicGrowthAcc = snapshot.growthAccumulators[4];
+    m_magicDefGrowthAcc = snapshot.growthAccumulators[5];
+    m_speedGrowthAcc = snapshot.growthAccumulators[6];
+    m_evasionGrowthAcc = snapshot.growthAccumulators[7];
+    m_position = snapshot.position;
+    m_facing = snapshot.facing;
+    m_waitTime = snapshot.waitTime;
+    m_moveRangeLeft = snapshot.moveRangeLeft;
+    m_majorAction = snapshot.majorAction;
+    m_state = snapshot.state;
+    m_rosterInstanceId = snapshot.rosterInstanceId;
+    m_statMods = snapshot.statMods;
+    m_statuses = snapshot.statuses;
+    m_actions = snapshot.actions;
+    m_skills = snapshot.skills;
+    m_skillProgression = snapshot.skillProgression;
+    setBattleMetadata(snapshot.templatePath, snapshot.critical, snapshot.boss,
+                      snapshot.disappearOnDeath);
+    return true;
+}
+
 // ── Combat ───────────────────────────────────────────────────────────────────
 void Unit::takeDamage(int amount)
 {

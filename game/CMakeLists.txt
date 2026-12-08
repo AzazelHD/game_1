@@ -57,6 +57,7 @@ set(GAME_SOURCES
     src/renderer/BattleWorldProjection.cpp
     
     src/data/UnitLoader.cpp
+    src/data/BattleSaveCodec.cpp
     src/data/SkillLoader.cpp
     src/data/QuestLoader.cpp
     src/data/ShopStock.cpp
@@ -93,6 +94,7 @@ set(GAME_SOURCES
     src/ui/windows/ConfirmWindow.cpp
     src/ui/windows/DialogWindow.cpp
     src/ui/windows/InventoryWindow.cpp
+    src/ui/windows/LootClaimWindow.cpp
     src/ui/windows/ShopWindow.cpp
     src/ui/windows/ListPanelWindow.cpp
     src/scenes/rooms/RoomScene.cpp
@@ -166,6 +168,7 @@ set(GAME_SOURCES
     src/renderer/BattleWorldProjection.h
     
     src/data/UnitLoader.h
+    src/data/BattleSaveCodec.h
     src/data/SkillLoader.h
     src/data/QuestData.h
     src/data/QuestLoader.h
@@ -215,6 +218,7 @@ set(GAME_SOURCES
     src/ui/windows/ConfirmWindow.h
     src/ui/windows/DialogWindow.h
     src/ui/windows/InventoryWindow.h
+    src/ui/windows/LootClaimWindow.h
     src/ui/windows/ShopWindow.h
     src/ui/windows/ListPanelWindow.h
     src/scenes/rooms/RoomScene.h
@@ -276,7 +280,9 @@ if(BUILD_TESTING)
     add_test(NAME game_campaign_loop_test COMMAND game_tests --campaign-loop)
     add_test(NAME game_battle_integration_test COMMAND game_tests --battle-integration)
     add_test(NAME game_legacy_save_test COMMAND game_tests --legacy-save)
-    set_tests_properties(game_tests game_corrupt_save_test game_campaign_loop_test game_legacy_save_test PROPERTIES
+    add_test(NAME game_battle_save_test COMMAND game_tests --battle-save)
+    add_test(NAME game_loot_claim_test COMMAND game_tests --loot-claim)
+    set_tests_properties(game_tests game_corrupt_save_test game_campaign_loop_test game_legacy_save_test game_battle_save_test game_loot_claim_test PROPERTIES
         WORKING_DIRECTORY "${CMAKE_CURRENT_SOURCE_DIR}"
         ENVIRONMENT "SDL_AUDIO_DRIVER=dummy")
     set_tests_properties(game_battle_integration_test PROPERTIES

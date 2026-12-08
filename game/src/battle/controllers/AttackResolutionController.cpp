@@ -6,7 +6,9 @@
 #include "battle/unit/Unit.h"
 #include "battle/combat/CombatSystem.h"
 #include "battle/combat/SkillEffects.h"
+#include "config/UiTuning.h"
 #include "engine/math/MathUtils.h"
+#include "renderer/BattleWorldProjection.h"
 #include "scenes/BattleState.h"
 
 #include <cstdio>
@@ -75,7 +77,8 @@ void AttackResolutionController::updatePreview(Unit *active)
     ctx.damagePreview.show(*active, *focus, previewSkill, &ctx.battleMap);
 }
 
-void AttackResolutionController::beginResolution(Unit *active, const SkillData *skill, bool enemyAction)
+void AttackResolutionController::beginResolution(Unit *active, const SkillData *skill, bool enemyAction,
+                                                  const CombatResult *preRolled)
 {
     m_enemyAction = enemyAction;
     if (!active)
@@ -92,15 +95,8 @@ void AttackResolutionController::beginResolution(Unit *active, const SkillData *
     m_pendingHitIndex = 0;
     m_pendingDeaths = 0;
     m_advancePending = false;
-    m_globalTargets = skill && skill->targetsAll();
-
+    m_areaEffectActive = false;
     std::vector<Unit *> targets = m_pendingAttack.targets();
-    if (m_globalTargets)
-    {
-        const auto first = std::find(targets.begin(), targets.end(), m_pendingAttack.focusedTarget());
-        std::rotate(targets.begin(), first, targets.end());
-    }
-
     // Face whatever we're aiming at (first living target).
     for (Unit *u : targets)
     {
@@ -119,13 +115,19 @@ void AttackResolutionController::beginResolution(Unit *active, const SkillData *
             continue;
         HitContext hitCtx = m_owner.makeHitContext(active, u, skill);
         const bool supportive = skill && skill_effects::isSupportive(*skill);
+        const Vec2i tile = u->getPosition();
+        const Vec2f size = m_owner.makeCameraContext().tileSize;
         m_pendingHitResults.push_back(PendingHitResult{
             .target = u,
-            .result = supportive ? CombatResult{} : CombatSystem::resolve(hitCtx),
+            .generation = ctx.session.unitGeneration(u),
+            .lastTile = tile,
+            .lastCenter = battleworld::tileSurfaceIso(ctx.battleMap, tile,
+                                                       static_cast<int>(size.x), static_cast<int>(size.y)),
+            .result = supportive ? CombatResult{} : (preRolled ? *preRolled : CombatSystem::resolve(hitCtx)),
             .hitCtx = hitCtx});
     }
 
-    m_pacingScale = m_globalTargets
+    m_pacingScale = m_pendingHitResults.size() > 1
                         ? std::clamp(1.0f / std::sqrt(static_cast<float>(std::max<std::size_t>(1, m_pendingHitResults.size()))),
                                      0.55f, 1.0f)
                         : 1.0f;
@@ -143,16 +145,54 @@ void AttackResolutionController::beginResolution(Unit *active, const SkillData *
     // skills (the default) interleave their effects inside processNextResult().
     if (skill && !skill->effectPerTarget)
     {
+        m_areaEffectActive = true;
         ctx.combatAnimations.enqueue(skill->id + "_effect", m_pendingAttack.center(),
                                      kSkillEffectDuration);
         ctx.turnTimer = kSkillEffectDuration;
     }
     else
     {
-        ctx.turnTimer = kHitPacing * m_pacingScale;
+        ctx.turnTimer = std::max({kHitPacing * m_pacingScale, Tuning::Camera::kTargetHoldSeconds,
+                                  Tuning::Camera::kFocusMinimumDelaySeconds});
     }
 
     ctx.pendingResolution = BattleState::PendingResolution::ResolvingHits;
+}
+
+Unit *AttackResolutionController::currentHitTarget() const
+{
+    if (m_pendingHitIndex >= m_pendingHitResults.size())
+        return nullptr;
+    const PendingHitResult &entry = m_pendingHitResults[m_pendingHitIndex];
+    const auto &session = m_owner.makeAttackResolutionContext().session;
+    return entry.generation != 0 && session.unitGeneration(entry.target) == entry.generation
+               ? entry.target : nullptr;
+}
+
+std::optional<Vec2f> AttackResolutionController::currentHitCenter() const
+{
+    if (m_pendingHitIndex >= m_pendingHitResults.size())
+        return std::nullopt;
+    return m_pendingHitResults[m_pendingHitIndex].lastCenter;
+}
+
+void AttackResolutionController::refreshTargetPositions()
+{
+    auto ctx = m_owner.makeAttackResolutionContext();
+    const Vec2f size = m_owner.makeCameraContext().tileSize;
+    for (PendingHitResult &entry : m_pendingHitResults)
+    {
+        if (entry.generation == 0)
+            continue;
+        if (ctx.session.unitGeneration(entry.target) == entry.generation)
+            entry.lastTile = entry.target->getPosition();
+        else if (const auto retired = ctx.session.retiredUnitPosition(entry.generation))
+            entry.lastTile = *retired;
+        else
+            continue;
+        entry.lastCenter = battleworld::tileSurfaceIso(ctx.battleMap, entry.lastTile,
+                                                      static_cast<int>(size.x), static_cast<int>(size.y));
+    }
 }
 
 void AttackResolutionController::processNextResult()
@@ -160,15 +200,7 @@ void AttackResolutionController::processNextResult()
     BattleState::AttackResolutionContext ctx = m_owner.makeAttackResolutionContext();
 
     if (m_advancePending)
-    {
-        m_advancePending = false;
-        ++m_pendingHitIndex;
-        if (m_pacingScale < 1.0f && m_pendingHitIndex < m_pendingHitResults.size())
-        {
-            ctx.turnTimer = 0.3f;
-            return;
-        }
-    }
+        advanceFocus();
 
     if (m_pendingHitIndex >= m_pendingHitResults.size())
     {
@@ -178,16 +210,20 @@ void AttackResolutionController::processNextResult()
 
     PendingHitResult &entry = m_pendingHitResults[m_pendingHitIndex];
 
-    if (entry.target->isDead())
+    Unit *target = currentHitTarget();
+    if (!target || target->isDead())
     {
+        if (!entry.effectPlayed)
+        {
+            entry.effectPlayed = true;
+            const auto skill = ctx.skillDB.find(m_pendingSkillId);
+            const std::string effect = skill != ctx.skillDB.end() && !skill->second.visualOnHit.empty()
+                                           ? skill->second.visualOnHit.id : "hit_impact";
+            ctx.combatAnimations.enqueue(effect, entry.lastTile, kSkillEffectDuration);
+            ctx.turnTimer = kSkillEffectDuration;
+            return;
+        }
         advanceToNextTarget();
-        return;
-    }
-
-    if (m_globalTargets && !entry.visualPlayed && !entry.effectPlayed &&
-        !m_owner.isGlobalTargetCameraReady())
-    {
-        ctx.turnTimer = 1.0f / 60.0f;
         return;
     }
 
@@ -260,9 +296,6 @@ void AttackResolutionController::applySupportiveOutcome(const PendingHitResult &
         const bool beneficial = skill.statAmount >= 0;
         entry.target->applyStatMod(skill_effects::statKindFromKey(skill.statKey),
                                    skill.statAmount, skill.buffTurns);
-        ctx.floatingText.enqueue(skill_effects::describeStatMod(skill),
-                                 entry.target->getPosition(),
-                                 beneficial ? Color{120, 190, 255, 255} : Color{255, 150, 70, 255});
         ctx.combatAnimations.enqueue(beneficial ? "buff" : "debuff", entry.target->getPosition());
         LOG_INFO("Battle", "%s applies %s to %s", casterName,
                  skill_effects::describeStatMod(skill).c_str(), entry.target->getName().c_str());
@@ -280,7 +313,7 @@ void AttackResolutionController::applyHealing(const PendingHitResult &entry, Uni
     const int heal = skill_effects::computeHealAmount(entry.hitCtx);
     recipient.heal(heal);
     ctx.floatingText.enqueue("+" + std::to_string(heal), recipient.getPosition(),
-                             Color{120, 255, 140, 255});
+                             Color{120, 255, 140, 255}, m_pacingScale);
     ctx.combatAnimations.enqueue("heal", recipient.getPosition());
     LOG_INFO("Battle", "%s heals %s for %d HP",
              entry.hitCtx.attacker ? entry.hitCtx.attacker->getName().c_str() : "?",
@@ -294,7 +327,8 @@ void AttackResolutionController::applyOffensiveOutcome(const PendingHitResult &e
 
     if (!entry.result.hit)
     {
-        ctx.floatingText.enqueue("MISS", entry.target->getPosition(), Color{200, 200, 200, 255});
+        ctx.floatingText.enqueue("MISS", entry.target->getPosition(), Color{200, 200, 200, 255},
+                                 m_pacingScale);
         ctx.combatAnimations.enqueue("dodge", entry.target->getPosition());
         LOG_INFO("Battle", "Attack misses %s", entry.target->getName().c_str());
         return;
@@ -321,7 +355,7 @@ void AttackResolutionController::applyOffensiveOutcome(const PendingHitResult &e
         if (entry.target->isDead())
             ++m_pendingDeaths;
         ctx.floatingText.enqueue(std::to_string(entry.result.damage), entry.target->getPosition(),
-                                 Color{255, 90, 90, 255});
+                                 Color{255, 90, 90, 255}, m_pacingScale);
         ctx.combatAnimations.enqueue("hit_impact", entry.target->getPosition());
         LOG_INFO("Battle", "Attack hits %s for %d damage!",
                  entry.target->getName().c_str(), entry.result.damage);
@@ -362,8 +396,6 @@ void AttackResolutionController::applyStatusRiders(const PendingHitResult &entry
             continue;
         entry.target->applyStatus(apply.type, apply.turns, apply.damagePerTick);
         const StatusInfo &info = statusInfo(apply.type);
-        ctx.floatingText.enqueue(info.label, entry.target->getPosition(),
-                                 info.harmful ? Color{200, 90, 220, 255} : Color{120, 190, 255, 255});
         ctx.combatAnimations.enqueue(info.harmful ? "debuff" : "buff", entry.target->getPosition());
         LOG_INFO("Battle", "%s inflicts %s on %s (%d turns)", casterName,
                  info.label, entry.target->getName().c_str(), apply.turns);
@@ -372,11 +404,19 @@ void AttackResolutionController::applyStatusRiders(const PendingHitResult &entry
 
 void AttackResolutionController::advanceToNextTarget()
 {
-    if (m_globalTargets)
-        m_advancePending = true;
-    else
+    m_advancePending = true;
+    m_owner.makeAttackResolutionContext().turnTimer =
+        std::max({m_pacingScale, Tuning::Camera::kTargetHoldSeconds,
+                  Tuning::Camera::kFocusMinimumDelaySeconds});
+}
+
+void AttackResolutionController::advanceFocus()
+{
+    if (m_advancePending)
+    {
+        m_advancePending = false;
         ++m_pendingHitIndex;
-    m_owner.makeAttackResolutionContext().turnTimer = kHitPacing * m_pacingScale;
+    }
 }
 void AttackResolutionController::finishResolution()
 {
@@ -412,6 +452,8 @@ void AttackResolutionController::finishResolution()
     ctx.topBattleText.clear();
     m_pendingHitResults.clear();
     m_pendingHitIndex = 0;
+    m_areaEffectActive = false;
+    m_advancePending = false;
 
     // No checkResult() call needed: BattleSession::applyDamage() evaluates the
     // result itself, so it is already current after the hits above.
@@ -449,6 +491,7 @@ void AttackResolutionController::finishResolution()
     if (active)
     {
         ctx.cursor.setPosition(active->getPosition());
+        m_owner.focusActionUnit(*active);
         m_owner.openBattleMenu(m_owner.canActiveUnitMove(), false, true, KeyCode::Accept);
     }
 }
@@ -461,6 +504,8 @@ void AttackResolutionController::cancel()
     m_pendingSkillId.clear();
     m_pendingHitResults.clear();
     m_pendingHitIndex = 0;
+    m_areaEffectActive = false;
+    m_advancePending = false;
     ctx.damagePreview.hide();
     ctx.topBattleText.clear();
     m_owner.battleMenu().closeAllMenus();

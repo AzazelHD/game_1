@@ -12,7 +12,9 @@
     },
     "sdl3-mixer",
     "sdl3-ttf",
-    "nlohmann-json"
+    "nlohmann-json",
+    "tinyxml2",
+    "zlib"
   ],
   "builtin-baseline": "4bc07e3eb00c5a9539a5a7a83415150a9260f8db"
 }

@@ -5,6 +5,8 @@
 #include "engine/math/Vec2.h"
 
 #include <cstddef>
+#include <cstdint>
+#include <optional>
 #include <string>
 #include <vector>
 
@@ -41,7 +43,8 @@ public:
 
     // Rolls every target's hit/damage up front (deterministic for the rest
     // of the sequence) and starts the hit-by-hit playback.
-    void beginResolution(Unit *active, const SkillData *skill, bool enemyAction = false);
+    void beginResolution(Unit *active, const SkillData *skill, bool enemyAction = false,
+                         const CombatResult *preRolled = nullptr);
 
     // Advances the hit-by-hit playback by one target. Each target is played in
     // two phases - see the comment on PendingHitResult::visualPlayed - so this
@@ -62,10 +65,13 @@ public:
     // snaps to currentHitTarget() whenever pendingHitIndex() advances.
     [[nodiscard]] std::size_t pendingHitIndex() const { return m_pendingHitIndex; }
     [[nodiscard]] std::size_t pendingHitCount() const { return m_pendingHitResults.size(); }
-    [[nodiscard]] Unit *currentHitTarget() const
-    {
-        return m_pendingHitIndex < m_pendingHitResults.size() ? m_pendingHitResults[m_pendingHitIndex].target : nullptr;
-    }
+    [[nodiscard]] Unit *currentHitTarget() const;
+    [[nodiscard]] std::optional<Vec2f> currentHitCenter() const;
+    void refreshTargetPositions();
+    [[nodiscard]] bool areaEffectActive() const { return m_areaEffectActive; }
+    void finishAreaEffect() { m_areaEffectActive = false; }
+    [[nodiscard]] bool hasPendingAdvance() const { return m_advancePending; }
+    void advanceFocus();
 
 private:
     // One target's rolled outcome. `result` is fixed when the resolution begins
@@ -73,6 +79,9 @@ private:
     struct PendingHitResult
     {
         Unit *target = nullptr;
+        std::uint64_t generation = 0;
+        Vec2i lastTile{};
+        Vec2f lastCenter{};
         CombatResult result;
         HitContext hitCtx;
 
@@ -118,8 +127,8 @@ private:
     std::vector<PendingHitResult> m_pendingHitResults;
     std::size_t m_pendingHitIndex = 0;
     std::size_t m_pendingDeaths = 0;
-    bool m_advancePending = false;
-    bool m_globalTargets = false;
     bool m_enemyAction = false;
+    bool m_areaEffectActive = false;
+    bool m_advancePending = false;
     float m_pacingScale = 1.0f;
 };

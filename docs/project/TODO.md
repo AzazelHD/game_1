@@ -1,40 +1,48 @@
 # TRPG Game — TODO
 
-> Milestone records (M2-M5, tutorial duel): `archive/MILESTONES.md`. Shipped-and-dated
-> work: `CHANGELOG.md`. Architecture: `ARCHITECTURE.md`. Designs: `design/`.
+> Milestone records: [`MILESTONES`](../archive/MILESTONES.md). Shipped-and-dated
+> work: [`CHANGELOG`](CHANGELOG.md). Architecture:
+> [`ARCHITECTURE`](../architecture/ARCHITECTURE.md). Designs: `../design/`.
 
-## State of play (2026-10-19)
+## State of play (2026-12-07)
 
 - **Build**: Game DEV green (`tools\build_debug.bat`); engine consumed from `../engine/build`.
 - **Battle camera**: knobs in `game/src/config/UiTuning.h` - `kDeadZoneFractionX` 0.55,
-  `kDeadZoneFractionY` 0.70, `kMarkerHeadroom` = `Cursor::kHoverOffset`. Mapped in `TUNING.md`.
+  `kDeadZoneFractionY` 0.70, `kMarkerHeadroom` = `Cursor::kHoverOffset`.
+  Mapped in [`TUNING`](../reference/TUNING.md).
 - **Open**: the manual checks under "Verification & Regression" below, the unchecked items in
-  `archive/MILESTONES.md`, and the UX backlog. Forward work lives in `ROADMAP.md`.
+  [`MILESTONES`](../archive/MILESTONES.md), and the UX backlog. Forward work
+  lives in [`ROADMAP`](ROADMAP.md).
 
 ## Current core priorities
 
 - [x] Restore a readable turn-order preview in the floating battle HUD; make
       clear that future actions are estimated at full move+action cost.
 - [ ] Manually check the turn preview's readability and placement in combat.
-- [ ] Finish verifying enemy skill selection and tactical use in-game;
-      mixed offensive healing is supported, while other mixed effects need review.
-- [ ] Decide whether consumable items should be usable in battle; if so, add
-      the inventory action, targeting, turn cost, and persistence.
-- [ ] Exercise campaign save/load and quest rewards end to end; decide whether
-      battle save/resume should be exposed. Battle save functions exist, but
-      no battle save/load flow currently calls them.
+- [x] Align enemy AI with question 6: enemies plan basic attacks or wait, with
+      regression coverage for skill exclusion and stationary attack costs.
+      Interactive battle verification remains in the manual QA checklist.
+- [ ] Keep battle consumables deferred as requested in question 7. Any future
+      implementation should use the shared action, targeting, and turn-cost
+      rules rather than a separate combat system.
+- [ ] Manually exercise campaign save/load, quest rewards, and the one-time
+      battle save/resume flow end to end. The title screen lists battle saves,
+      consumes one before restore, and blocks re-saving in the resumed battle;
+      automated snapshot and one-time-consumption tests pass.
 - [ ] Manually verify full-inventory purchases, pending battle/quest rewards,
-      failed saves/deletions and loading from both menus. The automated isolated
-      campaign-loop test covers quest completion, deferred rewards and save/load;
-      it is not an interactive playthrough.
+      failed saves/deletions and loading from both menus. Battle and quest
+      rewards now use the requested per-item claim, replace, and discard flow;
+      automated loot transactions and battle reward tests pass. The isolated
+      campaign-loop test is not an interactive playthrough.
 - [ ] Manually verify progression Learn/Equip confirmation, scrolling, innate
       skill labels, battle skills and save/load at multiple resolutions.
-- [ ] Refresh the shared installed engine package before using the standard
-      Release preset; the current package predates the camera API in the game.
-- [ ] Balance turn costs, AI movement and target choice, and skill/MP costs.
-      An enemy currently exhausts movement even if it stays put, so a no-attack
-      turn is charged as movement rather than a pure wait; decide whether that
-      is intended before changing it.
+- [x] Refresh the shared installed engine package before using the standard
+      Release preset; both the engine package and game Release consumer were
+      rebuilt successfully.
+- [ ] Verify turn costs, AI movement and target choice, and skill/MP costs.
+      Question 8 specifies action-only cost when an enemy attacks without moving
+      and wait cost when it has no useful action; `TurnQueue` models those
+      cases, so do not restore the older movement-cost behavior.
 - [ ] Extend regression tests and perform the manual checks below, especially
       deployment-to-combat continuity, walking, global targeting, save/load,
       victory and defeat.
@@ -43,9 +51,9 @@
 
 _Open verification items come first; fixed entries below are kept for history._
 
-- [ ] Revisit skill camera choreography after in-game testing: compare
-      full two-axis focus for selected caster/target animations against stable
-      small-map framing, and check multi-target effects and map-edge visibility.
+- [ ] Revisit skill camera choreography after in-game testing against question
+      13: programmatic focus must bypass the cursor dead zone while manual tile
+      selection retains it. Check multi-target effects and map-edge visibility.
 - [ ] Manual QA: check turn pans and player/enemy walk tracking on both axes
       at map edges and height changes, the Debug P camera markers, and AoE and
       Super Unit all-enemy previews when cycling targets, including distant
@@ -72,7 +80,7 @@ _Open verification items come first; fixed entries below are kept for history._
       reaches `hover` (50), and nothing below. The footprint is now padded by
       `Tuning::Camera::kMarkerHeadroom` above and the tile-art overhang below;
       dead-zone X/Y fractions are independent. All knobs in `config/UiTuning.h`,
-      mapped in `TUNING.md`. _Files: `BattleCameraController`, `BattleState`,
+      mapped in [`TUNING`](../reference/TUNING.md). _Files: `BattleCameraController`, `BattleState`,
       `config/UiTuning.h`, `BattleLayout`._ Retuned 2026-10-19 (X 0.55 / Y 0.75,
       marker headroom tied to `Cursor::kHoverOffset`); still to verify on node 7
       that the top and bottom row gaps look even.
@@ -95,7 +103,7 @@ _Open verification items come first; fixed entries below are kept for history._
 - [x] FFTA-style node event chooser (`WorldMapState::collectNodeEvents/presentNodeEvents/playNodeEvent`): on arrival every active quest whose objective targets the node becomes an event (VictoryAtNode → the node's battle; ReachNode → flavor dialog), plus a generic "Battle" when a battle node has no quest. One event auto-plays (battle confirm/dialog), multiple open a `WorldMapNodeEvents` ButtonMenuWindow
 - [ ] Manual verify in-game: buy "Scout the Eastern Reach" at the tavern → reach node 0 → quest dialog plays; add a second victory quest sharing node 6 → arriving at 6 shows a chooser listing both quest battles + generic battle excluded when quests exist
 - [x] Quest board "buy" flow: selecting a quest opens a detail window (client / description / objective / cost / reward) before the accept confirmation; accepting a quest with `cost > 0` spends gold (not-enough-gold is refused)
-- [x] Rooms UI redesign (see `ROOMS_UI_PLAN.md`): town/tavern/shop/party/journal are full-screen rooms; Town menu: Tavern, Shop, Party, Journal, Talk, Leave Town. Talk plays `assets/town/talk.json` town gossip
+- [x] Rooms UI redesign (see [`ROOMS_UI_IMPLEMENTATION`](../archive/rooms-ui/ROOMS_UI_IMPLEMENTATION.md)): town/tavern/shop/party/journal are full-screen rooms; Town menu: Tavern, Shop, Party, Journal, Talk, Leave Town. Talk plays `assets/town/talk.json` town gossip
 - [x] Quests (journal) reachable from the initial world-map Back menu (`refreshWorldMapMenuItems` now used at open — previously "Quests" was missing there and only appeared after some flows)
 
 ## UX Backlog (from manual QA)

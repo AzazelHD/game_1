@@ -21,6 +21,7 @@ enum class WindowId
     SaveListDeleteConfirm,
     SaveLoadError,
     RewardNotice,
+    LootClaim,
 
     // Party
     PartyInspect,

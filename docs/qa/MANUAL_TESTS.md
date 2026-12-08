@@ -5,6 +5,8 @@ and describe what happened when you send feedback.
 
 ## Battle opening
 
+- [ ] Start the tutorial: it fades in on the map center, pans smoothly to the
+      first actor, then shows the controls tip without a camera blink.
 - [ ] Deploy a unit far from the unit that will act first, then start battle.
       The camera starts from the last deployment view without jumping or flashing.
 - [ ] The opening has a short pause, a "Battle!" banner during the camera pan,
@@ -12,10 +14,17 @@ and describe what happened when you send feedback.
       until the opening finishes.
 - [ ] When the first turn begins, the camera stays at the position reached by
       the opening pan, without a blink or sudden correction.
-- [ ] Repeat on a small map and near a map edge; the map stays properly framed
-      and the opening does not jump.
+- [ ] Repeat on a small map and near a map edge; the actor centers and the
+      opening does not jump.
 - [ ] Resize the window during the opening pan; the camera settles correctly on
       the first unit in the new viewport without a jump at the first turn.
+- [ ] Focus a unit on a small map and in a map corner: it centers on both axes,
+      even when empty space becomes visible.
+- [ ] Select an AoE with multiple targets, cycle rapidly with Q/E and cancel:
+      the pan redirects immediately, then the cursor returns to the aim tile
+      without a jump. Confirm and check caster and individual target beats.
+- [ ] Check both per-target effects and a single area-wide effect: target text
+      appears one target at a time; repeated Q/E and Enter do not queue actions.
 
 ## Battle unit inspection
 
@@ -23,5 +32,9 @@ and describe what happened when you send feedback.
       the battle display, rather than appearing full.
 - [ ] Inspect a unit with equipment and an active status or temporary stat
       effect: its equipment, status and stats reflect its current battle state.
+- [ ] Apply multiple buffs and debuffs: letter bubbles cycle above the unit
+      (one second shown, half a second hidden), follow it while moving, and
+      disappear during its attack or skill. Status names do not float; damage
+      numbers still do. Bubbles disappear when effects expire or are removed.
 - [ ] Inspect an enemy as well as an ally; their displayed stats do not receive
       race or gender bonuses twice.

@@ -33,6 +33,13 @@
 class BattleMap
 {
 public:
+    struct Snapshot
+    {
+        int cols = 0;
+        int rows = 0;
+        std::vector<GameTile> tiles;
+    };
+
     // Build the gameplay grid from map data.
     // Returns false and logs on failure (empty map, bad dimensions).
     bool buildFrom(const TileMapData &mapData) noexcept;
@@ -54,6 +61,8 @@ public:
 
     // Flat tile list — useful for iterating all cells.
     [[nodiscard]] const std::vector<GameTile> &tiles() const noexcept { return m_tiles; }
+    [[nodiscard]] Snapshot snapshot() const { return {m_cols, m_rows, m_tiles}; }
+    bool restore(const Snapshot &snapshot) noexcept;
 
     // Spawn positions populated during buildFrom().
     // Extend these vectors with more spawn categories as needed.

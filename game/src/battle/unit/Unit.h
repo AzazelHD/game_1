@@ -10,6 +10,7 @@
 #include "battle/unit/StatusEffect.h"
 #include "inventory/EquipRules.h"
 #include <algorithm>
+#include <array>
 
 // A unit's turn is built from two independent budgets:
 //   - Movement: a points pool (m_moveRangeLeft), spendable across multiple
@@ -56,7 +57,38 @@ struct TemporaryStatMod
 class Unit
 {
 public:
+    struct Snapshot
+    {
+        UnitData data;
+        std::vector<std::string> innateSkillIds;
+        StatBonuses bonuses;
+        int currentHp = 0;
+        int currentMp = 0;
+        int exp = 0;
+        int skillPoints = 0;
+        std::array<float, 8> growthAccumulators{};
+        Vec2i position{};
+        IsoDirection facing = IsoDirection::SouthWest;
+        int waitTime = 0;
+        int moveRangeLeft = 0;
+        MajorAction majorAction = MajorAction::None;
+        UnitState state = UnitState::Idle;
+        int rosterInstanceId = -1;
+        std::vector<TemporaryStatMod> statMods;
+        std::vector<ActiveStatus> statuses;
+        std::vector<ActionType> actions;
+        std::vector<SkillType> skills;
+        SkillProgression skillProgression;
+        std::string templatePath;
+        bool critical = false;
+        bool boss = false;
+        bool disappearOnDeath = false;
+    };
+
     Unit(const UnitData &data, const RaceData &raceData, const GenderData &genderData, Vec2i startPos);
+
+    Snapshot snapshot() const;
+    bool restoreSnapshot(const Snapshot &snapshot);
 
     // Combat
     void takeDamage(int amount);
@@ -134,6 +166,10 @@ public:
     const std::vector<ElementAffinity> &getAffinities() const { return m_data.affinities; }
     int getTeam() const { return m_data.team; }
     int getRosterInstanceId() const { return m_rosterInstanceId; }
+    const std::string &getTemplatePath() const { return m_templatePath; }
+    bool isCritical() const { return m_critical; }
+    bool isBoss() const { return m_boss; }
+    bool disappearsOnDeath() const { return m_disappearOnDeath; }
 
     // Getters (actions)
     const std::vector<ActionType> &getActions() const { return m_actions; }
@@ -161,6 +197,7 @@ public:
     bool hasStatus(StatusType type) const;
     int statusTurns(StatusType type) const;
     const std::vector<ActiveStatus> &getStatuses() const { return m_statuses; }
+    const std::vector<TemporaryStatMod> &getStatMods() const { return m_statMods; }
 
     // Result of a status tick at the start of a unit's own turn.
     struct StatusTickResult
@@ -206,6 +243,13 @@ public:
     // recruited units with a custom name like Liandra).
     void setDisplayName(std::string name) { m_data.name = std::move(name); }
     void setRosterInstanceId(int id) { m_rosterInstanceId = id; }
+    void setBattleMetadata(std::string templatePath, bool critical, bool boss, bool disappearOnDeath)
+    {
+        m_templatePath = std::move(templatePath);
+        m_critical = critical;
+        m_boss = boss;
+        m_disappearOnDeath = disappearOnDeath;
+    }
 
     // Spends `cost` movement points (e.g. path cost of a confirmed move).
     // Clamped to [0, getMoveRange()] — callers should validate the move is
@@ -259,6 +303,10 @@ private:
     MajorAction m_majorAction = MajorAction::None;
     UnitState m_state = UnitState::Idle;
     int m_rosterInstanceId = -1;
+    std::string m_templatePath;
+    bool m_critical = false;
+    bool m_boss = false;
+    bool m_disappearOnDeath = false;
 
     // Status effects
     std::vector<TemporaryStatMod> m_statMods;

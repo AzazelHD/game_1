@@ -257,7 +257,7 @@ void TavernRoom::onListEvent(const UIEvent &event)
         std::string prompt = "Take this contract?";
         if (quest && quest->cost > 0)
             prompt += " (" + std::to_string(quest->cost) + " gold)";
-        askConfirm(prompt);
+        askConfirm(prompt, ConfirmWindow::DefaultChoice::Cancel);
         return;
     }
 
@@ -285,7 +285,8 @@ void TavernRoom::onListEvent(const UIEvent &event)
     }
     else
     {
-        askConfirm("Hire " + candidate.customName + " for " + std::to_string(candidate.cost) + " gold?");
+        askConfirm("Hire " + candidate.customName + " for " + std::to_string(candidate.cost) + " gold?",
+                   ConfirmWindow::DefaultChoice::Cancel);
     }
 }
 

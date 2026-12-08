@@ -63,10 +63,10 @@ centered windows for dense tasks (buy/sell with category tabs).
 - [ ] Manual in-game check of each room (only claim if actually done) (NOT done: no manual in-game check has been performed)
 
 ### 7. Documentation
-- [x] `docs\ARCHITECTURE.md` (rooms module)
-- [x] `docs\TODO.md`
-- [x] `docs\CHANGELOG.md`
-- [ ] `docs\TUNING.md` (theme constants) (skipped: theme colours live in RoomTheme.h; no tunable gameplay values added)
+- [x] [`docs/architecture/ARCHITECTURE.md`](../../architecture/ARCHITECTURE.md) (rooms module)
+- [x] [`docs/project/TODO.md`](../../project/TODO.md)
+- [x] [`docs/project/CHANGELOG.md`](../../project/CHANGELOG.md)
+- [ ] [`docs/reference/TUNING.md`](../../reference/TUNING.md) (theme constants) (skipped: theme colours live in RoomTheme.h; no tunable gameplay values added)
 - [x] `AGENTS.md` module list
 - [x] Graphify refresh (`graphify update H:\Coding\Games\TRPG\game_1`)
 

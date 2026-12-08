@@ -1,7 +1,8 @@
 # Resolved issues — root-cause records
 
 Archive: these entries are kept for the reasoning, not as a to-do list. Open
-work is in `../TODO.md`, and what shipped when is in `../CHANGELOG.md`.
+work is in [`TODO`](../project/TODO.md), and what shipped when is in
+[`CHANGELOG`](../project/CHANGELOG.md).
 
 ---
 

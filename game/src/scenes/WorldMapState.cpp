@@ -1,4 +1,5 @@
 #include "engine/core/App.h"
+#include "engine/core/Log.h"
 #include "engine/effects/ScreenTransition.h"
 #include "engine/input/Input.h"
 #include "engine/input/KeyCode.h"
@@ -21,6 +22,7 @@
 #include "ui/windows/ConfirmWindow.h"
 #include "ui/windows/DialogWindow.h"
 #include "ui/windows/InventoryWindow.h"
+#include "ui/windows/LootClaimWindow.h"
 #include "scenes/rooms/JournalRoom.h"
 #include "scenes/rooms/PartyRoom.h"
 #include "scenes/rooms/TownRoom.h"
@@ -91,6 +93,7 @@ void WorldMapState::onEnter()
 
     m_uiManager.clear();
     m_pendingBattle = PendingBattle{};
+    m_lootClaimWindow = nullptr;
 
     // One-shot controls tutorial (once per campaign): shown the first time
     // the world map opens, before the player has to move anywhere. Showing it
@@ -103,7 +106,7 @@ void WorldMapState::onEnter()
     {
         auto *dialog = m_uiManager.push<DialogWindow>(WindowId::RewardNotice);
         dialog->setFont(FontManager::instance().get(FontRole::Body));
-        dialog->start({DialogWindow::Line{.speaker = "Rewards", .text = "Pending rewards delivered: " + std::to_string(claimed) + "."}});
+        dialog->start({DialogWindow::Line{.speaker = "Rewards", .text = "Pending XP and gold delivered: " + std::to_string(claimed) + "."}});
     }
     if (!ctx.controlsTutorialShown())
     {
@@ -123,6 +126,7 @@ void WorldMapState::onEnter()
         completeQuestObjectives(m_wonNodeId, /*victorious=*/true);
         m_wonNodeId = -1;
     }
+    openLootClaim();
 
     updateHoverNode();
     updateCamera();
@@ -137,6 +141,7 @@ void WorldMapState::onEnter()
 void WorldMapState::onExit()
 {
     m_uiManager.clear();
+    m_lootClaimWindow = nullptr;
 }
 
 void WorldMapState::handleInput()
@@ -215,12 +220,17 @@ void WorldMapState::update(float dt)
     if (m_uiManager.empty())
     {
         PartyContext &ctx = PartyContext::instance();
-        const std::size_t claimed = ctx.claimPendingRewards();
-        if (claimed > 0)
+        if (!ctx.questLog().pendingRewards().empty())
+            openLootClaim();
+        else
         {
-            auto *dialog = m_uiManager.push<DialogWindow>(WindowId::RewardNotice);
-            dialog->setFont(FontManager::instance().get(FontRole::Body));
-            dialog->start({DialogWindow::Line{.speaker = "Rewards", .text = "Pending rewards delivered: " + std::to_string(claimed) + "."}});
+            const std::size_t claimed = ctx.claimPendingRewards();
+            if (claimed > 0)
+            {
+                auto *dialog = m_uiManager.push<DialogWindow>(WindowId::RewardNotice);
+                dialog->setFont(FontManager::instance().get(FontRole::Body));
+                dialog->start({DialogWindow::Line{.speaker = "Rewards", .text = "Pending XP and gold delivered: " + std::to_string(claimed) + "."}});
+            }
         }
     }
 
@@ -618,7 +628,8 @@ void WorldMapState::requestBattleAtNode(int nodeId)
 
     m_pendingBattle = PendingBattle{.nodeId = nodeId, .mapPath = it->second.battleMapPath};
 
-    auto *confirm = m_uiManager.push<ConfirmWindow>(WindowId::WorldMapEncounterConfirm);
+    auto *confirm = m_uiManager.push<ConfirmWindow>(
+        WindowId::WorldMapEncounterConfirm, ConfirmWindow::DefaultChoice::Confirm);
     confirm->setFont(FontManager::instance().get(FontRole::Heading));
     confirm->setButtonFont(FontManager::instance().get(FontRole::Body));
     confirm->setPrompt("Start Battle?");
@@ -657,7 +668,7 @@ void WorldMapState::completeQuestObjectives(int nodeId, bool victorious)
                 text += " Some XP is pending.";
         }
         if (!context.questLog().pendingRewards().empty())
-            text += " Some rewards are pending: free inventory space or check missing item data.";
+            text += " Choose which items to claim next.";
         lines.push_back(DialogWindow::Line{.speaker = "Quest", .text = std::move(text)});
     }
 
@@ -665,6 +676,20 @@ void WorldMapState::completeQuestObjectives(int nodeId, bool victorious)
     auto *dialog = m_uiManager.push<DialogWindow>(WindowId::WorldMapQuestComplete);
     dialog->setFont(FontManager::instance().get(FontRole::Body));
     dialog->start(std::move(lines));
+}
+
+void WorldMapState::openLootClaim()
+{
+    PartyContext &context = PartyContext::instance();
+    context.ensureInitialized();
+    if (context.questLog().pendingRewards().empty())
+        return;
+
+    m_lootClaimWindow = m_uiManager.push<LootClaimWindow>(
+        WindowId::LootClaim, context.questLog().pendingRewards(), context.inventory(),
+        context.gearCatalog(), [&context](ItemId itemId)
+        { return context.equippedItemCount(itemId); });
+    m_lootClaimWindow->setFont(FontManager::instance().get(FontRole::Body));
 }
 
 void WorldMapState::showNodeInfo(int nodeId)
@@ -755,6 +780,40 @@ void WorldMapState::processUIEvents()
         if (event.windowId == WindowId::RewardNotice && event.type == UIEventType::DialogFinished)
         {
             m_uiManager.popById(WindowId::RewardNotice);
+            continue;
+        }
+
+        if (event.windowId == WindowId::LootClaim && event.type == UIEventType::ActionSelected)
+        {
+            PartyContext &ctx = PartyContext::instance();
+            bool claimed = false;
+            if (event.actionId == ActionId::ClaimLoot)
+                claimed = ctx.claimPendingLoot(0);
+            else if (event.actionId == ActionId::DiscardLoot)
+                claimed = ctx.discardPendingLoot(0);
+            else if (event.actionId == ActionId::ReplaceLoot && event.index >= 0 &&
+                     event.index < static_cast<int>(ctx.inventory().stacks().size()))
+            {
+                const ItemId itemId = ctx.inventory().stacks()[static_cast<std::size_t>(event.index)].itemId;
+                claimed = ctx.claimPendingLoot(0, itemId);
+            }
+
+            if (!claimed)
+            {
+                LOG_WARN("WorldMap", "Loot action could not be completed");
+                auto *dialog = m_uiManager.push<DialogWindow>(WindowId::SaveLoadError);
+                dialog->setFont(FontManager::instance().get(FontRole::Body));
+                dialog->start({DialogWindow::Line{
+                    .speaker = "Loot",
+                    .text = "Unable to complete that loot choice. No inventory items were changed."}});
+            }
+            if (ctx.questLog().pendingRewards().empty())
+            {
+                m_uiManager.popById(WindowId::LootClaim);
+                m_lootClaimWindow = nullptr;
+            }
+            else if (m_lootClaimWindow)
+                m_lootClaimWindow->refresh();
             continue;
         }
 

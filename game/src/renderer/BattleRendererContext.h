@@ -72,4 +72,6 @@ struct BattleRendererContext
     const Unit *facingChoiceUnit = nullptr;
     IsoDirection facingChoiceSelection = IsoDirection::SouthWest;
     bool hideCursor = false;
+    const Unit *actingUnit = nullptr;
+    double statusIndicatorTime = 0.0;
 };

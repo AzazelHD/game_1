@@ -11,6 +11,8 @@
 #include "engine/statemachine/StateMachine.h"
 #include "config/GameConstants.h"
 #include "data/SaveManager.h"
+#include "data/BattleSaveCodec.h"
+#include "scenes/BattleState.h"
 #include "scenes/MainMenuState.h"
 #include "settings/SettingsState.h"
 #include "ui/windows/ButtonMenuWindow.h"
@@ -154,7 +156,16 @@ void MainMenuState::processUIEvents()
                     m_transitioning = true;
                     CampaignSave save;
                     const int slotIndex = m_saveListSlotIndexes[static_cast<std::size_t>(idx)];
-                    if (SaveManager::instance().loadCampaign(slotIndex, save))
+                    const SaveSlotInfo *slot = nullptr;
+                    for (const SaveSlotInfo &candidate : SaveManager::instance().slots())
+                        if (candidate.slotIndex == slotIndex)
+                        {
+                            slot = &candidate;
+                            break;
+                        }
+
+                    if (slot && slot->kind == SaveKind::Campaign &&
+                        SaveManager::instance().loadCampaign(slotIndex, save))
                     {
                         PartyContext &ctx = PartyContext::instance();
                         ctx.ensureInitialized();
@@ -162,6 +173,49 @@ void MainMenuState::processUIEvents()
                         {
                             m_stateMachine.replace(std::make_unique<WorldMapState>(m_stateMachine, m_renderer, save.worldNodeId));
                             return;
+                        }
+                    }
+                    else if (slot && slot->kind == SaveKind::Battle)
+                    {
+                        nlohmann::json battlePayload;
+                        BattleSnapshot snapshot;
+                        if (SaveManager::instance().loadBattle(slotIndex, save, battlePayload) &&
+                            BattleSaveCodec::decode(battlePayload, snapshot) &&
+                            snapshot.returnWorldNodeId == save.worldNodeId)
+                        {
+                            CampaignSave consumedCampaign;
+                            nlohmann::json consumedPayload;
+                            if (SaveManager::instance().takeBattleSave(slotIndex, consumedCampaign, consumedPayload) &&
+                                BattleSaveCodec::decode(consumedPayload, snapshot) &&
+                                snapshot.returnWorldNodeId == consumedCampaign.worldNodeId)
+                            {
+                                PartyContext &ctx = PartyContext::instance();
+                                ctx.ensureInitialized();
+                                if (ctx.applyCampaign(consumedCampaign))
+                                {
+                                    BattleRequest request{
+                                        .mapPath = snapshot.mapPath,
+                                        .returnWorldNodeId = snapshot.returnWorldNodeId,
+                                        .tutorial = snapshot.tutorial,
+                                        .resumePayload = consumedPayload.dump(),
+                                        .resumedFromOneTimeSave = true,
+                                    };
+                                    StateMachine<Scene> &sm = m_stateMachine;
+                                    Renderer *renderer = m_renderer;
+                                    auto onFinished = [nodeId = snapshot.returnWorldNodeId, tutorial = snapshot.tutorial,
+                                                       &sm, renderer](bool playerWon)
+                                    {
+                                        if (tutorial)
+                                            sm.replace(std::make_unique<WorldMapState>(sm, renderer, nodeId));
+                                        else
+                                            sm.replace(std::make_unique<WorldMapState>(
+                                                sm, renderer, nodeId, playerWon ? nodeId : -1));
+                                    };
+                                    m_stateMachine.replace(std::make_unique<BattleState>(
+                                        m_stateMachine, m_renderer, std::move(request), std::move(onFinished)));
+                                    return;
+                                }
+                            }
                         }
                     }
                     m_transitioning = false;
@@ -251,9 +305,21 @@ void MainMenuState::openSaveList()
     std::vector<int> slotIndexes;
     for (const SaveSlotInfo &info : SaveManager::instance().slots())
     {
-        if (info.kind != SaveKind::Campaign)
-            continue;
-        items.push_back(ButtonMenuWindow::Item{.id = ActionId::LoadGame, .label = info.label, .enabled = true});
+        bool enabled = true;
+        std::string label = info.label;
+        if (info.kind == SaveKind::Battle)
+        {
+            CampaignSave campaign;
+            nlohmann::json payload;
+            BattleSnapshot snapshot;
+            enabled = SaveManager::instance().loadBattle(info.slotIndex, campaign, payload) &&
+                      BattleSaveCodec::decode(payload, snapshot) &&
+                      snapshot.returnWorldNodeId == campaign.worldNodeId;
+            label = "Battle - " + label;
+            if (!enabled)
+                label += " (unavailable)";
+        }
+        items.push_back(ButtonMenuWindow::Item{.id = ActionId::LoadGame, .label = std::move(label), .enabled = enabled});
         slotIndexes.push_back(info.slotIndex);
     }
     if (items.empty())
@@ -280,9 +346,21 @@ void MainMenuState::refreshSaveList()
     std::vector<int> slotIndexes;
     for (const SaveSlotInfo &info : SaveManager::instance().slots())
     {
-        if (info.kind != SaveKind::Campaign)
-            continue;
-        items.push_back(ButtonMenuWindow::Item{.id = ActionId::LoadGame, .label = info.label, .enabled = true});
+        bool enabled = true;
+        std::string label = info.label;
+        if (info.kind == SaveKind::Battle)
+        {
+            CampaignSave campaign;
+            nlohmann::json payload;
+            BattleSnapshot snapshot;
+            enabled = SaveManager::instance().loadBattle(info.slotIndex, campaign, payload) &&
+                      BattleSaveCodec::decode(payload, snapshot) &&
+                      snapshot.returnWorldNodeId == campaign.worldNodeId;
+            label = "Battle - " + label;
+            if (!enabled)
+                label += " (unavailable)";
+        }
+        items.push_back(ButtonMenuWindow::Item{.id = ActionId::LoadGame, .label = std::move(label), .enabled = enabled});
         slotIndexes.push_back(info.slotIndex);
     }
     m_saveListSlotIndexes = std::move(slotIndexes);
@@ -324,13 +402,14 @@ void MainMenuState::refreshMainMenuItems()
     // alone made the cursor land on whichever row inherited that index after
     // the save was deleted (Options, in the Load Game row's old slot).
     const bool canContinue = SaveManager::instance().latestCampaignSlot() >= 0;
+    const bool hasAnySave = SaveManager::instance().hasSave();
 
     std::vector<ButtonMenuWindow::Item> items;
-    if (SaveManager::instance().hasSave())
+    if (canContinue)
         items.push_back(ButtonMenuWindow::Item{.id = ActionId::ContinueGame, .label = "Continue", .enabled = canContinue});
     const int newGameIndex = static_cast<int>(items.size());
     items.push_back(ButtonMenuWindow::Item{.id = ActionId::StartGame, .label = "New Game", .enabled = true});
-    items.push_back(ButtonMenuWindow::Item{.id = ActionId::LoadGame, .label = "Load Game", .enabled = canContinue});
+    items.push_back(ButtonMenuWindow::Item{.id = ActionId::LoadGame, .label = "Load Game", .enabled = hasAnySave});
     items.push_back(ButtonMenuWindow::Item{.id = ActionId::OpenSettings, .label = "Options", .enabled = true});
     items.push_back(ButtonMenuWindow::Item{.id = ActionId::QuitGame, .label = "Quit", .enabled = true});
     m_mainMenuWindow->setItems(std::move(items));

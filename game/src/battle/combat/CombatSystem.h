@@ -103,6 +103,8 @@ public:
     // True with probability percent/100. percent >= 100 always true, <= 0
     // never. Used for status-effect application chances.
     static bool chanceRoll(int percent);
+    static std::string randomState();
+    static bool restoreRandomState(const std::string &state);
 
     // Terrain bonus magnitudes (flat)
     static constexpr int TILE_ATK_BONUS = 2;

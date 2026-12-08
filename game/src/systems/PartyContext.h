@@ -6,6 +6,8 @@
 #include "inventory/GearCatalog.h"
 #include "inventory/Inventory.h"
 
+#include <cstddef>
+#include <optional>
 #include <string>
 
 struct CampaignSave;
@@ -59,8 +61,15 @@ public:
     }
     bool purchase(const ItemDefinition &item, int price);
     bool sell(ItemId itemId, int price);
+    // Queues gear loot for the player's post-reward claim flow. Returns false
+    // when the key is unavailable, but still preserves it for explicit discard.
     bool receiveReward(const std::string &key);
+    bool claimPendingLoot(std::size_t index, std::optional<ItemId> discardItem = std::nullopt);
+    bool discardPendingLoot(std::size_t index);
+    std::uint32_t equippedItemCount(ItemId itemId) const;
     bool grantExperience(int rosterId, int amount);
+    // Applies deferred XP and gold only. Item loot remains queued for the
+    // interactive claim flow and is never delivered automatically.
     std::size_t claimPendingRewards();
 
     // Completes any active quest gated on nodeId (victory or arrival) and

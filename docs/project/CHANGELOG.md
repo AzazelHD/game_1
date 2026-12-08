@@ -7,48 +7,22 @@ commit date. Use `git show <hash>` for details of committed entries.
 
 ---
 
-## Unreleased — enemy skills work in progress
+## Unreleased — enemy action alignment and combat reliability
 
-- Offensive skills can heal the affected target or the caster after a hit;
-  defeated recipients are not revived. The AI accounts for capped healing
-  when evaluating these skills.
-- The floating combat HUD shows upcoming turns and labels its full move+action
-  estimate. Autoplay now shares enemy planning and animated skill playback;
-  basic-attack deaths of non-player units emit the death event once.
-- Enemy targeting rejects units no longer present, considers currently legal
-  skill targets, caps expected damage at remaining HP and uses stable tile
-  tie-breaking. When its preferred target cannot be attacked, an enemy can
-  select another target already in basic-attack range. Enemies can move to
-  cast, aim area damage at an empty center to avoid friendly fire, and heal
-  an injured ally or use a useful single-target buff when no immediate
-  attack is available. They can also use KO-only skills and useful
-  single-target debuffs. Those paths have headless battle playback tests.
-  Area and global pure debuffs are evaluated against friendly-fire and
-  existing statuses, with headless battle playback tests. Other support
-  skills and full tactical planning remain unfinished.
-- Immediate area healing considers net healing at every legal center and
-  uses stable target and center tie-breaking. Global all-unit healing is
-  selected only when its net benefit to allies exceeds healing opponents.
-- Basic attacks, offensive skills, healing and pure buffs compare reachable
-  destinations and area centers. Expected damage and capped healing use HP
-  units; useful buffs and debuffs have a provisional value of one HP.
-  Offensive riders are adjusted for their chance to land.
-  Multi-target support subtracts hostile benefit. Plans retain action and skill
-  identity, and revalidate before execution; an invalid skill falls back to a
-  legal basic attack or ends the turn. Combined healing and beneficial buff
-  effects are scored together, including area and all-unit casts; other mixed
-  offensive/supportive combinations other than healing need further review.
-- Pure debuff skills no longer deal unintended damage during shared combat
-  resolution. Targets that die during playback are skipped, and each target
-  killed by a multi-target attack emits one death event; lethal damage does not
-  apply subsequent status or stat riders.
-- Weighted movement range uses least-cost search; an automated regression
-  checks the reported cost against a matching movement-commit route.
-  Movement commit rejects occupied or unaffordable destinations and charges
-  the actual path cost; a battle-walk test covers the animation and callback.
-- Battle initialization reserves stable storage for all initial units;
-  reinforcements are rejected and logged rather than invalidating pointers
-  when that storage is full.
+- Enemy AI now plans basic attacks or waits; it does not select or play authored
+  skills. It moves only when positioning is needed to attack. Tests cover
+  basic-only planning and a live stationary attack with an equipped skill.
+- Stationary attacks pay action cost without exhausting movement; a wait pays
+  no movement cost. Shared turn-cost tests cover those cases.
+- Shared skill resolution remains actor-agnostic. It handles healing,
+  multi-target effects, target deaths during playback, and death-event delivery;
+  this does not enable enemy AI skill use.
+- Weighted movement range uses least-cost search. Movement commit rejects
+  occupied or unaffordable destinations and charges the actual path cost; a
+  battle-walk test covers animation and callback behavior.
+- Battle initialization reserves stable storage for initial units;
+  reinforcements are rejected and logged rather than invalidating pointers when
+  that storage is full.
 
 ## Unreleased — progression work in progress
 
@@ -107,8 +81,14 @@ commit date. Use `git show <hash>` for details of committed entries.
 
 ## Unreleased — target-selection camera
 
-- Target-selection pans ease in and out, and redirect from the current position
-  when cycling again. Walking and skill playback retain their existing timing.
+- Tutorial combat opens on the map center before panning to the first actor;
+  other battles pan from their last deployment view. Explicit unit focus can
+  center beyond map edges and on small maps.
+- Action playback centers the caster and each target in a stable order, with
+  sequential effects and floating text. Canceling target selection returns to
+  the aim tile without restoring an old camera view.
+- Target-selection pans ease in and out, scale with distance and redirect from
+  the current position when cycling again.
 
 ## Unreleased — battle camera stability
 
@@ -321,7 +301,8 @@ commit date. Use `git show <hash>` for details of committed entries.
   current in the same frame. Existing modal-dialog hiding remains in place.
 - Placed deployment portraits now receive a translucent dark overlay instead of
   a red X. Portraits without an image use the generated circle/initial fallback.
-- Added rail sizing constants to `game/src/config/UiTuning.h`; see `TUNING.md`.
+- Added rail sizing constants to `game/src/config/UiTuning.h`; see
+  `docs/reference/TUNING.md`.
 
 ---
 
@@ -335,7 +316,7 @@ commit date. Use `git show <hash>` for details of committed entries.
 - New `config/UiTuning.h` (`Tuning::Camera/Cursor/Layout`): per-axis dead-zone
   fractions, marker headroom, ease/glide times, map-edge margin, cursor marker
   size, rail sizing. `BattleLayout`, `BattleState` and `BattleCameraController`
-  read from it; magic numbers removed. New `TUNING.md` maps every tweakable value
+  read from it; magic numbers removed. New `docs/reference/TUNING.md` maps every tweakable value
   (including fonts and window sizes) to its file.
 - Removed `Context::cursorMarkerReach` and `BattleState::cursorMarkerReach()`.
 
@@ -417,8 +398,9 @@ commit date. Use `git show <hash>` for details of committed entries.
   `floorFootprintAtOffset()` holds the footprint math and `floorFootprint()`
   delegates to it with the live offset. _Files:
   `battle/systems/BattleCameraController`, `scenes/BattleState`
-  (`beginUnitWalk`); docs `TODO.md`, `ARCHITECTURE.md`,
-  `design/FRAMED_LAYOUT.md`._
+  (`beginUnitWalk`); docs `docs/project/TODO.md`,
+  `docs/architecture/ARCHITECTURE.md`,
+  `docs/design/FRAMED_LAYOUT.md`._
 
 ## `4d34a01` — 2026-10-18 — "Camera dead zone: 80% box, minimum-displacement pan, height-aware floor test"
 
@@ -456,7 +438,8 @@ commit date. Use `git show <hash>` for details of committed entries.
   the motion is deterministic and settles on the dead-zone edge without jitter.
   _Files: `battle/systems/BattleCameraController`, `scenes/BattleState`
   (`makeCameraContext`, `onEnter` framing), `battle/controllers/DeploymentPhaseController`
-  (comment); docs `TODO.md`, `ARCHITECTURE.md`, `design/FRAMED_LAYOUT.md`,
+  (comment); docs `docs/project/TODO.md`,
+  `docs/architecture/ARCHITECTURE.md`, `docs/design/FRAMED_LAYOUT.md`,
   `AGENTS.md`._
 
 ## `957114b` — 2026-10-18 — "Camera bounds count the map's drawn art (raised tiles)"
@@ -567,7 +550,7 @@ commit date. Use `git show <hash>` for details of committed entries.
   fresh game teaches the controls exactly once. _Files: `data/SaveManager`
   (`saveCampaign`, `saveBattle`, `campaignFromJson`, `battleFromJson`),
   `systems/PartyContext`, `scenes/WorldMapState` (save call site);
-  docs: `DATA_SCHEMAS.md` §6 ("Campaign ownership")._
+  docs: `docs/reference/DATA_SCHEMAS.md` §6 ("Campaign ownership")._
 
 ## `ea57868` — 2026-10-18 — "Battle camera: a cursor comfort box that works on every board (and no 900p zoom)"
 
@@ -683,8 +666,8 @@ commit date. Use `git show <hash>` for details of committed entries.
   `endWorldPass() + blitWorldBuffer()` convenience. This is the seam Tier 2
   parallax (drifting clouds/embers/snow) drops into. _Files (engine):
   `renderer/Renderer`._
-- Docs: `design/FRAMED_LAYOUT.md` (Tier 0/1 shipped), `TODO.md`,
-  `ARCHITECTURE.md`, `AGENTS.md`.
+- Docs: `docs/design/FRAMED_LAYOUT.md` (Tier 0/1 shipped),
+  `docs/project/TODO.md`, `docs/architecture/ARCHITECTURE.md`, `AGENTS.md`.
 
 ## `9f91dcd` — 2026-10-17 — "Framed battle layout: persistent rails + crisp play field (M1)"
 
@@ -716,8 +699,8 @@ commit date. Use `git show <hash>` for details of committed entries.
   unchanged, so no UI code moved; migrating the UI to a native, edge-anchored
   layout is a follow-up (M5). _Files (engine): `renderer/Renderer`,
   `renderer/Camera`._
-- Docs: `design/FRAMED_LAYOUT.md` (M1 marked implemented), `TODO.md`,
-  `ARCHITECTURE.md`.
+- Docs: `docs/design/FRAMED_LAYOUT.md` (M1 marked implemented),
+  `docs/project/TODO.md`, `docs/architecture/ARCHITECTURE.md`.
 
 ## `5e0de28` — 2026-10-17 — "Turn-start menu, undoable Wait, camera framing, UTF-8 dialog"
 
@@ -837,7 +820,7 @@ commit date. Use `git show <hash>` for details of committed entries.
   effect animation plays on each target interleaved with that target's
   consequence. Set `"effectPerTarget": false` for a once-bloom over the threat
   tile (fireball-style), with per-target consequences after. _Files:
-  `SkillLoader`, `AttackResolutionController`, `DATA_SCHEMAS.md`._
+  `SkillLoader`, `AttackResolutionController`, `docs/reference/DATA_SCHEMAS.md`._
 - **`BattleCameraController` (FFTA camera).** Free control holds the active
   unit centred and only pans when the cursor exits the inner ~75% viewport box
   (edge-scroll); entering a resolution glides to the caster for the cast beat,
@@ -1804,8 +1787,9 @@ setSkillCooldown}`), ticked in `resetTurn()`.
   `GearCatalog` subsystem wired into the game target.
 - Added placeholder promotion skills and new unit templates
   (`elf_archer`, `elin_duelist`, etc.).
-- Introduced/expanded design docs: `ARCHITECTURE.md`, `DATA_SCHEMAS.md`,
-  `ROADMAP.md`, `design/RACES.md`, `design/UNIT_PROGRESSION.md`, `AGENTS.md`.
+- Introduced/expanded design docs: `docs/architecture/ARCHITECTURE.md`,
+  `docs/reference/DATA_SCHEMAS.md`, `docs/project/ROADMAP.md`,
+  `docs/design/RACES.md`, `docs/design/UNIT_PROGRESSION.md`, `AGENTS.md`.
 
 ---
 

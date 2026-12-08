@@ -10,6 +10,13 @@
 class BattleEventSystem
 {
 public:
+    struct Snapshot
+    {
+        std::unordered_map<std::string, int> variables;
+        std::vector<int> firedOnce;
+        int turn = 0;
+    };
+
     struct Callbacks
     {
         std::function<void(const std::string &)> showDialogue;
@@ -28,6 +35,8 @@ public:
     // once m_turn has reached it (see BattleEvent). Call before emit() of
     // turn-gated triggers.
     void setTurn(int turn) { m_turn = turn; }
+    Snapshot snapshot() const { return {m_variables, m_firedOnce, m_turn}; }
+    bool restore(const Snapshot &snapshot);
 
 private:
     void executeAction(const BattleEventAction &action);

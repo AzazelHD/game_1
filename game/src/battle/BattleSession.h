@@ -7,6 +7,9 @@
 
 #include <vector>
 #include <string>
+#include <cstdint>
+#include <optional>
+#include <unordered_map>
 
 enum class BattleResult
 {
@@ -45,12 +48,25 @@ struct UnitSpawn
 class BattleSession
 {
 public:
+    struct Snapshot
+    {
+        std::vector<Unit::Snapshot> units;
+        std::vector<TurnQueue::SnapshotEntry> timeline;
+        BattleVictoryRule victoryRule{};
+        BattleDefeatRule defeatRule{};
+        BattleResult result = BattleResult::Ongoing;
+        int turnsElapsed = 0;
+    };
+
     // Load all units from spawn list and initialise the turn queue.
     // Reserves at least UNIT_CAPACITY slots upfront for mid-battle spawns.
     // TurnQueue holds non-owning Unit* pointers — m_units must never reallocate.
     void init(const std::vector<UnitSpawn> &spawns,
               BattleVictoryRule victoryRule = {},
               BattleDefeatRule defeatRule = {});
+
+    Snapshot snapshot() const;
+    bool restore(const Snapshot &snapshot);
 
     // Constructs a Unit from a spawn without adding it to m_units.
     // Used by replaceUnit() to overwrite an existing slot in place.
@@ -79,6 +95,8 @@ public:
     // (guaranteed by the UNIT_CAPACITY reserve).
     std::vector<Unit *> &getUnitPtrs() { return m_unitPtrs; }
     const std::vector<Unit *> &getUnitPtrs() const { return m_unitPtrs; }
+    std::uint64_t unitGeneration(const Unit *unit) const;
+    std::optional<Vec2i> retiredUnitPosition(std::uint64_t generation) const;
     const std::vector<TurnEntry> &getPreview() const { return m_queue.getPreview(); }
     Unit *getCurrentUnit() { return m_queue.getCurrentUnit(); }
     Unit *getCurrentUnit() const { return m_queue.getCurrentUnit(); }
@@ -118,6 +136,9 @@ private:
 
     std::vector<Unit> m_units;      // owns all units — never reallocates after init()
     std::vector<Unit *> m_unitPtrs; // parallel pointer view, kept in sync in init()/spawnUnit()
+    std::unordered_map<const Unit *, std::uint64_t> m_unitGenerations;
+    std::unordered_map<std::uint64_t, Vec2i> m_retiredUnitPositions;
+    std::uint64_t m_nextUnitGeneration = 0;
     TurnQueue m_queue;
     BattleResult m_result = BattleResult::Ongoing;
 

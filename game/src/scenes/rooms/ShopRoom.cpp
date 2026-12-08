@@ -5,8 +5,6 @@
 #include "inventory/GearCatalog.h"
 #include "systems/PartyContext.h"
 
-#include <optional>
-
 ShopRoom::ShopRoom(StateMachine<Scene> &sm, Renderer *renderer)
     : RoomScene(sm, renderer, ThemeId::Warm, "The Armory", "Riverwatch  -  Arms, armor and trinkets")
 {
@@ -49,21 +47,8 @@ void ShopRoom::openList(ShopWindow::Mode mode)
         if (const Gear *gear = ctx.gearCatalog().findByKey(key))
             stock.push_back(gear);
 
-    // How many copies of an item the party is wearing; those cannot be sold.
-    const auto equippedProvider = [&ctx](ItemId itemId) -> std::uint32_t
-    {
-        std::uint32_t count = 0;
-        for (const RosterUnit &unit : ctx.roster().units())
-        {
-            for (const std::optional<ItemId> &id : unit.equippedGear.slots)
-                if (id.has_value() && *id == itemId)
-                    ++count;
-            for (const std::optional<ItemId> &id : unit.equippedGear.accessories)
-                if (id.has_value() && *id == itemId)
-                    ++count;
-        }
-        return count;
-    };
+    const auto equippedProvider = [&ctx](ItemId itemId)
+    { return ctx.equippedItemCount(itemId); };
 
     const WindowId listId = (mode == ShopWindow::Mode::Buy) ? WindowId::ShopBuy : WindowId::ShopSell;
     m_shop = m_ui.push<ShopWindow>(listId, mode, ctx.gearCatalog(), ctx.inventory(),
@@ -127,7 +112,7 @@ void ShopRoom::onShopEvent(const UIEvent &event)
     }
 
     m_pendingIndex = event.index;
-    askConfirm(prompt);
+    askConfirm(prompt, ConfirmWindow::DefaultChoice::Cancel);
 }
 
 void ShopRoom::onConfirmResult(bool confirmed)
@@ -156,7 +141,12 @@ void ShopRoom::onConfirmResult(bool confirmed)
             }
             else
             {
-                toast = row.price > ctx.gold() ? "Not enough gold." : "Purchase failed: inventory full or item unavailable.";
+                if (row.price > ctx.gold())
+                    toast = "Not enough gold.";
+                else if (ctx.inventory().remainingCapacity() == 0)
+                    toast = "Inventory is full. Make room before purchasing.";
+                else
+                    toast = "Purchase failed: item unavailable.";
             }
         }
     }
@@ -171,7 +161,7 @@ void ShopRoom::onConfirmResult(bool confirmed)
             m_shop->refresh();
             toast = "Sold " + name + " for " + std::to_string(price) + " gold.";
             if (claimed > 0)
-                toast += " Pending rewards delivered: " + std::to_string(claimed) + ".";
+                toast += " Pending XP and gold delivered: " + std::to_string(claimed) + ".";
         }
         else
             toast = "Sale failed: item unavailable or gold capacity reached.";

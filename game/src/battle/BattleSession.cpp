@@ -34,6 +34,8 @@ void BattleSession::init(const std::vector<UnitSpawn> &spawns,
     m_units.reserve(std::max(spawns.size(), static_cast<std::size_t>(UNIT_CAPACITY)));
     m_unitPtrs.clear();
     m_unitPtrs.reserve(std::max(spawns.size(), static_cast<std::size_t>(UNIT_CAPACITY)));
+    m_unitGenerations.clear();
+    m_retiredUnitPositions.clear();
     m_criticalUnits.clear();
     m_bossUnits.clear();
     m_result = BattleResult::Ongoing;
@@ -45,6 +47,7 @@ void BattleSession::init(const std::vector<UnitSpawn> &spawns,
     {
         Unit &unit = buildUnit(spawn);
         m_unitPtrs.push_back(&unit);
+        m_unitGenerations[&unit] = ++m_nextUnitGeneration;
 
         if (spawn.isCritical)
             m_criticalUnits.push_back(&unit);
@@ -55,6 +58,90 @@ void BattleSession::init(const std::vector<UnitSpawn> &spawns,
     m_queue.init(m_unitPtrs);
 }
 
+BattleSession::Snapshot BattleSession::snapshot() const
+{
+    Snapshot result;
+    result.units.reserve(m_units.size());
+    for (const Unit &unit : m_units)
+        result.units.push_back(unit.snapshot());
+    result.timeline = m_queue.snapshot(m_unitPtrs);
+    result.victoryRule = m_victoryRule;
+    result.defeatRule = m_defeatRule;
+    result.result = m_result;
+    result.turnsElapsed = m_turnsElapsed;
+    return result;
+}
+
+bool BattleSession::restore(const Snapshot &snapshot)
+{
+    if (snapshot.units.size() > UNIT_CAPACITY || snapshot.turnsElapsed < 0 ||
+        snapshot.timeline.size() > snapshot.units.size() ||
+        snapshot.result > BattleResult::Defeat)
+        return false;
+
+    BattleSession restored;
+    restored.m_units.reserve(UNIT_CAPACITY);
+    restored.m_unitPtrs.reserve(UNIT_CAPACITY);
+    for (const Unit::Snapshot &unitSnapshot : snapshot.units)
+    {
+        UnitSpawn spawn{
+            .unitFilePath = unitSnapshot.templatePath,
+            .startPos = unitSnapshot.position,
+            .team = unitSnapshot.data.team,
+            .rosterInstanceId = unitSnapshot.rosterInstanceId,
+            .isCritical = unitSnapshot.critical,
+            .isBoss = unitSnapshot.boss,
+            .disappearOnDeath = unitSnapshot.disappearOnDeath,
+        };
+        Unit &unit = restored.buildUnit(spawn);
+        if (!unit.restoreSnapshot(unitSnapshot))
+            return false;
+        restored.m_unitPtrs.push_back(&unit);
+        if (unitSnapshot.critical)
+            restored.m_criticalUnits.push_back(&unit);
+        if (unitSnapshot.boss)
+            restored.m_bossUnits.push_back(&unit);
+    }
+
+    if (!restored.m_queue.restore(restored.m_unitPtrs, snapshot.timeline))
+        return false;
+    restored.m_victoryRule = snapshot.victoryRule;
+    restored.m_defeatRule = snapshot.defeatRule;
+    restored.m_result = snapshot.result;
+    restored.m_turnsElapsed = snapshot.turnsElapsed;
+
+    m_units.swap(restored.m_units);
+    m_unitPtrs.swap(restored.m_unitPtrs);
+    m_criticalUnits.swap(restored.m_criticalUnits);
+    m_bossUnits.swap(restored.m_bossUnits);
+    std::swap(m_queue, restored.m_queue);
+    std::swap(m_victoryRule, restored.m_victoryRule);
+    std::swap(m_defeatRule, restored.m_defeatRule);
+    std::swap(m_result, restored.m_result);
+    std::swap(m_turnsElapsed, restored.m_turnsElapsed);
+    m_unitGenerations.clear();
+    m_retiredUnitPositions.clear();
+    for (const Unit *unit : m_unitPtrs)
+        m_unitGenerations[unit] = ++m_nextUnitGeneration;
+    return true;
+}
+
+std::uint64_t BattleSession::unitGeneration(const Unit *unit) const
+{
+    if (std::find(m_unitPtrs.begin(), m_unitPtrs.end(), unit) == m_unitPtrs.end())
+        return 0;
+    const auto it = m_unitGenerations.find(unit);
+    return it == m_unitGenerations.end() ? 0 : it->second;
+}
+
+std::optional<Vec2i> BattleSession::retiredUnitPosition(std::uint64_t generation) const
+{
+    const auto it = m_retiredUnitPositions.find(generation);
+    if (it == m_retiredUnitPositions.end())
+        return std::nullopt;
+    return it->second;
+}
+
 Unit BattleSession::makeUnit(const UnitSpawn &spawn)
 {
     UnitData data = UnitLoader::load(spawn.unitFilePath);
@@ -63,6 +150,8 @@ Unit BattleSession::makeUnit(const UnitSpawn &spawn)
     const GenderData &genderData = getGenderData(data.gender);
 
     Unit unit(data, raceData, genderData, spawn.startPos);
+    unit.setBattleMetadata(spawn.unitFilePath, spawn.isCritical, spawn.isBoss,
+                           spawn.disappearOnDeath);
     if (spawn.rosterInstanceId >= 0)
     {
         unit.setRosterInstanceId(spawn.rosterInstanceId);
@@ -91,6 +180,7 @@ bool BattleSession::spawnUnit(const UnitSpawn &spawn)
 
     Unit &unit = buildUnit(spawn);
     m_unitPtrs.push_back(&unit);
+    m_unitGenerations[&unit] = ++m_nextUnitGeneration;
     m_queue.insert(&unit, TurnQueue::scaledCost(TurnQueue::BASE_MOVE_AND_ACTION_COST,
                                                unit.getSpeed()));
 
@@ -122,7 +212,9 @@ void BattleSession::replaceUnit(Unit *dead, const UnitSpawn &spawn)
     m_queue.remove(dead);
 
     // Overwrite slot in place — pointer to this slot remains valid
+    m_retiredUnitPositions[m_unitGenerations.at(dead)] = dead->getPosition();
     *it = makeUnit(spawn);
+    m_unitGenerations[dead] = ++m_nextUnitGeneration;
 
     // Register new unit in critical/boss lists if needed
     if (spawn.isCritical)
@@ -178,6 +270,8 @@ Unit &BattleSession::buildUnit(const UnitSpawn &spawn)
     const GenderData &genderData = getGenderData(data.gender);
 
     m_units.emplace_back(data, raceData, genderData, spawn.startPos);
+    m_units.back().setBattleMetadata(spawn.unitFilePath, spawn.isCritical, spawn.isBoss,
+                                     spawn.disappearOnDeath);
     if (spawn.rosterInstanceId >= 0)
     {
         m_units.back().setRosterInstanceId(spawn.rosterInstanceId);

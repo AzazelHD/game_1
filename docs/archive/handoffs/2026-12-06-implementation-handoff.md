@@ -1,11 +1,20 @@
-# Prompt: Continue the three major game milestones
+# Historical handoff: three game milestones
 
-Continue implementation autonomously from the current game repository state.
+This handoff records the state and request at the time it was written. It is
+archival context, not current authorization. Consult the current
+[`DECISIONS`](../../decisions/DECISIONS.md) and
+[`AGENTS.md`](../../../AGENTS.md) before acting; in particular, the later
+answer to question 6 supersedes the older request for enemy skill work.
+
+The original request was to continue implementation autonomously from the
+game repository state described below.
 The user requested three cumulative checkpoints: campaign reliability,
 progression/loadouts, and enemy tactical skills. None should be represented as
 complete until its acceptance checks have actually been met. Preserve all
 existing work and user data; do not overwrite or delete the player's
-`user.dat`. Read `AGENTS.md`, `IMPLEMENTATION_GUIDE.md`, `QUESTIONS.md`, and the
+`user.dat`. Read [`AGENTS.md`](../../../AGENTS.md),
+[`IMPLEMENTATION_GUIDE`](../../development/IMPLEMENTATION_GUIDE.md),
+[`DECISIONS`](../../decisions/DECISIONS.md), and the
 relevant game documentation before changing behavior. Treat the current source
 and assets as authoritative over older aspirational plans.
 
@@ -34,7 +43,8 @@ writes/deletions restore the in-memory queue; malformed payloads and corrupt
 queues are rejected; and relevant failures surface to the player. Tests include
 isolated corrupt-save and quest-reward/save/load scenarios.
 
-Still needed: finish the milestone A checklist in `IMPLEMENTATION_GUIDE.md`,
+Still needed: finish the milestone A checklist in
+[`IMPLEMENTATION_GUIDE`](../../development/IMPLEMENTATION_GUIDE.md),
 including broader legacy compatibility and separately manual
 campaign/save/shop/quest flows. Isolated tests cover victory and reach quests,
 including repeat delivery, reload, gating, and atomic rejection of negative
@@ -172,8 +182,9 @@ end-to-end behavior. In particular:
    marking their spawn tile occupied. A regression covers pointer stability
    and the capacity boundary.
 
-Read sections 6 and 12 of `IMPLEMENTATION_GUIDE.md` for the detailed intended
-steps and acceptance criteria. Some statements there describe the baseline
+Read sections 6 and 12 of
+[`IMPLEMENTATION_GUIDE`](../../development/IMPLEMENTATION_GUIDE.md) for the
+detailed intended steps and acceptance criteria. Some statements there describe the baseline
 before the partial enemy changes above; reconcile documentation with verified
 behavior as work progresses.
 

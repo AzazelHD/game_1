@@ -61,34 +61,29 @@ The game owns all domain logic:
   `MovementCommitSystem`, and `BattleCameraController` (the single camera
   authority: a **camera dead zone** — a centred rectangle the
   cursor's *walkable floor surface* (anchor lifted by the tile's height level)
-  must stay inside, with a minimum-displacement pan the moment it crosses an
-  edge, per-axis gated so an axis the board fits on never pans; a map whose
-  *drawn* extent (including the art raised tiles reach above their anchors)
-  fits the play field is framed centred during normal camera operation
-  (`Camera::SmallMapFit::Frame` + `Camera::setMapBoundsTopExtra`), plus the
-  cast/target focus beats, which are excursions that **restore the pre-beat
-  tactical framing when they end** (they centre on a unit, and the cursor
-  usually still sits inside that parked position's dead zone — so without the
-  restore the view would stay stuck on the beat's subject); driven from both
-  deployment and combat by `BattleState::updateCamera()`). Turns start
-  with an eased pan to the active unit. Cursor targeting uses the dead zone on
-  both axes, including while hovering over a unit.
-  During a player or enemy walk, the camera follows the interpolated unit on
-  both axes and eases toward its height-adjusted position. Confirmation frames
-  the selected target, including when cycling through an AoE or global skill.
-  Ordinary player action playback frames the height-adjusted caster/target
-  midpoint. Global skill playback centers each target in turn and waits until
-  the camera settles before showing that target's effect. Fitting axes stay
-  fixed rather than centering on individual targets, and do not delay playback.
+  must stay inside, with a minimum-displacement pan when it crosses an edge).
+  Manual cursor control uses the dead zone; explicit unit focus and walking
+  bypass it and center on both axes, including on small maps and at map edges.
+  The tutorial opens on the map center and pans to the first actor; normal
+  battles pan from the last deployment view. Both use the same opening sequence.
+  Selecting a target centers it, and Q/E redirects the current pan. Canceling
+  returns the cursor to the aim tile and hands the current camera view to the
+  dead zone. During action playback the sequencer focuses the caster, then each
+  target, waiting for camera settling and the configured hold before showing
+  its effect. Target positions are retained for removed or replaced units.
+  Area-wide effects can play once before individual target consequences.
+  Manual visual verification remains open in [decisions](../decisions/DECISIONS.md).
   Debug builds toggle camera markers with P: white viewport center, cyan actor,
   red target, and yellow actor-target line and midpoint.
 - `ui/`: battle-specific windows (deployment, inspect, panel).
 
 ### `ai/`
 
-- `EnemyAI`: deterministic movement, basic-attack and authored-skill planning;
-  animated battle playback revalidates plans and uses shared attack resolution.
-  Autoplay uses the same planning and playback path as enemy turns.
+- `EnemyAI`: deterministic target selection and movement planning for basic
+  attacks; enemies wait when no useful attack is available. Authored skills are
+  not part of enemy planning or playback. Shared skill resolution remains
+  actor-agnostic for player combat and future extension; see
+  [decisions](../decisions/DECISIONS.md).
 
 ### `renderer/`
 
@@ -115,11 +110,11 @@ The game owns all domain logic:
   `Tuning::Cursor`, `Tuning::Layout`, `Tuning::Rails`, `Tuning::CombatHud`) —
   dead-zone fractions per axis, cursor marker headroom, ease/glide times,
   map-edge margin, marker size, rail sizing, and floating combat card sizes.
-  See `TUNING.md` for the full "where do I change X" map.
-- Camera pan eligibility uses `Camera::getPanAxes()` on a copy with zero margin,
-  matching `Camera::clampToBounds(Frame)`: sprite padding alone does not make
-  an otherwise fitting map pan. Overflowing axes retain padded bounds. The
-  dead-zone footprint is the floor diamond lifted by tile height,
+  See [TUNING](../reference/TUNING.md) for the full "where do I change X" map.
+- Ordinary dead-zone pan eligibility uses `Camera::getPanAxes()` on a copy
+  with zero margin, matching `Camera::clampToBounds(Frame)`. Explicit focus is
+  unconfined and can show space beyond the map. The dead-zone footprint is the
+  floor diamond lifted by tile height,
   padded by the marker headroom above and the tile-art overhang below so the top
   and bottom gaps match.
 
@@ -128,7 +123,12 @@ The game owns all domain logic:
 - `SettingsManager`: load/save/apply graphics/audio settings.
 - `UnitLoader`: unit JSON to runtime data.
 - `SkillLoader`: skill JSON to runtime data and directory bulk load.
-- `SaveManager`: campaign saves (format v4: gold, roster, equipment, inventory, EXP, skill progression, quest log) and save-slot listing. Writes verify a temporary replacement before changing the save file; an unreadable queue blocks writes.
+- `SaveManager`: campaign saves (format v4: gold, roster, equipment,
+  inventory, EXP, skill progression, quest log) and one-time battle
+  save/load/consume. Battle snapshots are encoded and validated by
+  `BattleSaveCodec`; a selected battle save is durably removed before restore.
+  Writes verify a temporary replacement before changing the save file; an
+  unreadable queue blocks writes.
 - `QuestData` / `QuestLoader`: quest JSON to runtime data.
 - `ShopStock`: shop stock table (`assets/shop/stock.json`).
 - `TavernData`: recruit candidates and lore (`assets/tavern/*.json`).
@@ -146,7 +146,9 @@ The game owns all domain logic:
 
 - `UIManager`: single stack owner for windows and input/render blocking behavior.
 - shared widgets/helpers: cursor, damage preview, floating text, theme, scaling, key repeat, unit portrait, confirm dialogs.
-- `ui/windows/`: `ButtonMenuWindow`, `ConfirmWindow`, `DialogWindow`, `InventoryWindow`, `PartyWindow`, `ShopWindow` (category tabs), `ListPanelWindow`, `SkillProgressionWindow`, `UnitDetailWindow`.
+- `ui/windows/`: `ButtonMenuWindow`, `ConfirmWindow`, `DialogWindow`,
+  `InventoryWindow`, `LootClaimWindow`, `PartyWindow`, `ShopWindow` (category
+  tabs), `ListPanelWindow`, `SkillProgressionWindow`, `UnitDetailWindow`.
 - `ui/kit/`: `RoomTheme` (navy/warm palettes), `PanelKit` (frame/header/tabs/scrollbar helpers), `RoomBackdrop` (gradient + title banner).
 
 ### `settings/`
@@ -160,8 +162,8 @@ The game owns all domain logic:
 - `PartySystem`: active party subset used in world/battle flows.
 - `PartyContext`: campaign-lifetime owner of roster, party, gold, shared Inventory,
   and GearCatalog; stages campaign loads and owns purchase/reward transactions.
-- `QuestLog`: active/completed quest state and undelivered item rewards, persisted
-  in the campaign save.
+- `QuestLog`: active/completed quest state and queued item reward offers,
+  persisted in the campaign save.
 - `AudioManager`: owns the SDL mixer, caches loaded effects/music, and exposes
   overlapping one-shot effects and looping music. Master and music volume
   settings apply live. Scenes/controllers should choose semantic cues and call
@@ -205,7 +207,7 @@ Primary content assets live under `game/assets`:
 - quests (`assets/quests/*.json`), shop (`assets/shop/`), tavern (`assets/tavern/`), town talk (`assets/town/`), intro script (`assets/intro/`)
 - visuals/audio/fonts/sprites
 
-See `DATA_SCHEMAS.md` for map/unit/skill structures.
+See [DATA_SCHEMAS](../reference/DATA_SCHEMAS.md) for map/unit/skill structures.
 
 ## Render Pipeline (coordinate spaces)
 
@@ -245,15 +247,17 @@ Battle rendering uses two coordinate spaces, deliberately kept separate:
 `BattleLayout` (game) owns the mode/rail/play-rect/art-scale math; the engine
 exposes only the primitives (`Renderer::getOutputSize`, `setWorldBufferSize`,
 `begin/endNativeOverlay`, `Camera::getViewportSize`). See
-`design/FRAMED_LAYOUT.md` for the deployment composition and
-`design/BATTLE_HUD_V2.md` for the floating combat HUD revision.
+[`FRAMED_LAYOUT`](../design/FRAMED_LAYOUT.md) for the deployment composition
+and [`BATTLE_HUD_V2`](../design/BATTLE_HUD_V2.md) for the floating combat HUD
+revision.
 
 ## Current Gaps and Follow-Ups
 
-1. Full smoke and regression test pass needs manual execution (see "Manual verify" items in `TODO.md`).
+1. Full smoke and regression test pass needs manual execution (see the
+   [manual test list](../qa/MANUAL_TESTS.md) and [TODO](../project/TODO.md)).
 2. Combat VFX uses placeholder visuals (`CombatAnimationSystem` + `CombatVfxLibrary`); real sprite art is pending.
-3. Enemy skill planning and playback need interactive verification; mixed
-   offensive healing supports target or caster recipients, but other mixed
-   offensive/supportive combinations need further review.
+3. Enemy AI currently uses basic attacks only. Future enemy skill use remains
+   deferred; generic skill resolution does not authorize AI skill planning.
+   See [decisions](../decisions/DECISIONS.md).
 4. The game-side audio backend exists, but authored sounds and gameplay cues
    remain to be integrated.

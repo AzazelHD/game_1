@@ -35,6 +35,9 @@ enum class ActionId
     DeleteSave,
     OpenSettings,
     QuitGame,
+    ClaimLoot,
+    ReplaceLoot,
+    DiscardLoot,
 
     // In-game (world map) — leave the campaign and go back to the title screen.
     // Quitting the application is the title screen's job.

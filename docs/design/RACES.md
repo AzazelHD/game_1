@@ -3,8 +3,8 @@
 **Status:** design pitch — the roster below (**Human, Elin, Kragan, Fennari,
 Tok, Gria**) is aspirational. The build ships `Human`, `Elf` and `Elin` only
 (with placeholder Elf/Elin class names); `Undead` is a placeholder for future
-monster units. Do not implement the rest without an explicit ask
-(`../../AGENTS.md` §10).
+monster units. Do not implement the rest without explicit user approval; see
+[`DECISIONS`](../decisions/DECISIONS.md).
 
 Race does **not** change the skill system, promotion system, or point economy defined
 in UNIT_PROGRESSION.md. It only gates **which base classes are eligible at recruitment**,

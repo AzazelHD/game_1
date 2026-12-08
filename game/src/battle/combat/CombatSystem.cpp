@@ -8,6 +8,8 @@
 
 #include <random>
 #include <algorithm>
+#include <locale>
+#include <sstream>
 
 namespace
 {
@@ -144,6 +146,28 @@ bool CombatSystem::chanceRoll(int percent)
         return false;
     std::uniform_int_distribution<int> dist(0, 99);
     return dist(rng()) < percent;
+}
+
+std::string CombatSystem::randomState()
+{
+    std::ostringstream stream;
+    stream.imbue(std::locale::classic());
+    stream << rng();
+    return stream.str();
+}
+
+bool CombatSystem::restoreRandomState(const std::string &state)
+{
+    std::istringstream stream(state);
+    stream.imbue(std::locale::classic());
+    std::mt19937 restored;
+    if (!(stream >> restored))
+        return false;
+    stream >> std::ws;
+    if (!stream.eof())
+        return false;
+    rng() = restored;
+    return true;
 }
 
 AttackSide CombatSystem::attackSideFrom(const Unit &attacker, const Unit &defender)

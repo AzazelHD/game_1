@@ -32,7 +32,7 @@ namespace
 
 } // anonymous namespace
 
-ConfirmWindow::ConfirmWindow(WindowId id)
+ConfirmWindow::ConfirmWindow(WindowId id, DefaultChoice defaultChoice)
     : UIWindow(id, true, false)
 {
     m_cancelButton = std::make_unique<ButtonControl>(
@@ -52,7 +52,8 @@ ConfirmWindow::ConfirmWindow(WindowId id)
                                        { return UIUtils::formatButtonLabel(label, selected); });
 
     m_focus.resetFromPointers({m_cancelButton.get(), m_confirmButton.get()});
-    // m_focus.focusNext(); // default to Confirm selected, matching prior behavior
+    if (defaultChoice == DefaultChoice::Confirm)
+        m_focus.focusNext();
 }
 
 void ConfirmWindow::handleInput(const Input &input)

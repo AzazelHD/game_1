@@ -115,12 +115,77 @@ bool PartyContext::sell(ItemId itemId, int price)
 bool PartyContext::receiveReward(const std::string &key)
 {
     const Gear *gear = m_gearCatalog.findByKey(key);
-    if (gear && m_inventory.add(*gear, 1))
-        return true;
     m_questLog.addPendingReward(key);
-    LOG_WARN("PartyContext", "Reward deferred (inventory full or unknown item): %s",
-             key.empty() ? "<empty item key>" : key.c_str());
-    return false;
+    if (!gear)
+    {
+        LOG_WARN("PartyContext", "Queued unavailable loot for review: %s",
+                 key.empty() ? "<empty item key>" : key.c_str());
+        return false;
+    }
+    return true;
+}
+
+bool PartyContext::claimPendingLoot(std::size_t index, std::optional<ItemId> discardItem)
+{
+    auto &pending = m_questLog.pendingRewards();
+    if (index >= pending.size())
+        return false;
+
+    const Gear *loot = m_gearCatalog.findByKey(pending[index]);
+    if (!loot)
+    {
+        LOG_ERROR("PartyContext", "Cannot claim unavailable loot: %s",
+                  pending[index].empty() ? "<empty item key>" : pending[index].c_str());
+        return false;
+    }
+
+    if (!discardItem)
+    {
+        if (!m_inventory.add(*loot, 1))
+            return false;
+    }
+    else
+    {
+        const Gear *discarded = m_gearCatalog.find(*discardItem);
+        if (!discarded || !m_inventory.has(*discardItem, 1) ||
+            m_inventory.quantity(*discardItem) <= equippedItemCount(*discardItem) ||
+            !m_inventory.remove(*discardItem, 1))
+            return false;
+
+        if (!m_inventory.add(*loot, 1))
+        {
+            if (!m_inventory.add(*discarded, 1))
+                LOG_ERROR("PartyContext", "Failed to roll back an interrupted loot replacement");
+            return false;
+        }
+    }
+
+    pending.erase(pending.begin() + static_cast<std::ptrdiff_t>(index));
+    return true;
+}
+
+bool PartyContext::discardPendingLoot(std::size_t index)
+{
+    auto &pending = m_questLog.pendingRewards();
+    if (index >= pending.size())
+        return false;
+    pending.erase(pending.begin() + static_cast<std::ptrdiff_t>(index));
+    return true;
+}
+
+std::uint32_t PartyContext::equippedItemCount(ItemId itemId) const
+{
+    std::uint32_t count = 0;
+    for (const RosterUnit &unit : m_roster.units())
+    {
+        for (const std::optional<ItemId> &equipped : unit.equippedGear.slots)
+            if (equipped && *equipped == itemId)
+                ++count;
+        for (const std::optional<ItemId> &equipped : unit.equippedGear.accessories)
+            if (equipped && *equipped == itemId)
+                ++count;
+    }
+    return count;
 }
 
 bool PartyContext::grantExperience(int rosterId, int amount)
@@ -169,18 +234,6 @@ std::size_t PartyContext::claimPendingRewards()
         {
             m_gold += *it;
             it = pendingGold.erase(it);
-            ++count;
-        }
-        else
-            ++it;
-    }
-    auto &pending = m_questLog.pendingRewards();
-    for (auto it = pending.begin(); it != pending.end();)
-    {
-        const Gear *gear = m_gearCatalog.findByKey(*it);
-        if (gear && m_inventory.add(*gear, 1))
-        {
-            it = pending.erase(it);
             ++count;
         }
         else

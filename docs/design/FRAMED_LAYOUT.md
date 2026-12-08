@@ -5,10 +5,14 @@ art); **combat is now full-window** (no side rails, floating HUD cards over the
 map — see the revision note below and `BATTLE_HUD_V2.md`); **themed backdrop
 shipped (Tier 0/1)**; **camera dead zone shipped** (both phases, height-aware
 walkable-surface test, minimum-displacement pan, holds still on a board that
-fits); M2–M5 planned
+fits); M2–M5 feature slices shipped, with manual checks still open.
 Scope: battle scene presentation (layout + render pipeline + HUD rails)
 Author: opencode (planning session)
 Doc type: implementation record + remaining plan (was `FRAMED_LAYOUT_PLAN.md`)
+
+The camera details below describe current implementation, not settled intent.
+Question 13 in [DECISIONS](../decisions/DECISIONS.md) asks for dead-zone behavior
+only during manual cursor movement and direct focus for programmatic actions.
 
 ---
 
@@ -125,7 +129,7 @@ Combat uses the **whole window** as the play field; its HUD is described in
     (`Camera::setMapBoundsTopExtra`, reported by `BattleLoader`) so raised rows
     are never cut off and a fitting board is framed (`SmallMapFit::Frame`) on
     what is **drawn**, not on the anchor box.
-- **Known-soft resolutions** (`TODO.md`): non-integer window ratios
+- **Known-soft resolutions** ([`TODO`](../project/TODO.md)): non-integer window ratios
   (1366×768, 1600×900, 1920×1080) still show uneven NEAREST texels while moving.
   **This plan resolves that** by rendering the world at native, integer scale.
 
@@ -239,7 +243,8 @@ this clean rather than patchwork.
   remain side-by-side during a strike. Portraits currently use the generated
   circle/initial placeholder for visual debugging. Deployment marks placed
   roster portraits with a translucent dark overlay instead of a red X. Rail
-  sizing/tuning lives in `game/src/config/UiTuning.h`; see `TUNING.md`.
+  sizing/tuning lives in `game/src/config/UiTuning.h`; see
+  [`TUNING`](../reference/TUNING.md).
 - **M3 — Tile-anchored overlay migration.** DamagePreview / floating text / VFX
   into play-field space.
 - **M4 — Polish.** Ornamental frame, ambient rail backdrop, queue→target→duel
@@ -323,7 +328,8 @@ Game:
 - `game/src/ui/DamagePreview.*`, `FloatingTextSystem`, `CombatAnimationSystem` — space alignment.
 - `game/src/config/GameConstants.h` — possibly play-field/rail constants.
 - `game/CMakeLists.txt` — wire any new source.
-- Docs: `CHANGELOG.md`, `TODO.md`, `ARCHITECTURE.md` (ownership/render contract).
+- Docs: [`CHANGELOG`](../project/CHANGELOG.md), [`TODO`](../project/TODO.md),
+  [`ARCHITECTURE`](../architecture/ARCHITECTURE.md) (ownership/render contract).
 
 ---
 
@@ -331,5 +337,6 @@ Game:
 
 - No gameplay/mechanic changes (no rules, balance, AI, turn logic).
 - No new art assets required for M1 (stub rails are solid panels).
-- No audio, no gamepad, no monster units, no promotions (see `../../AGENTS.md` §10).
+- No audio, no gamepad, no monster units, no promotions (see
+  [`DECISIONS`](../decisions/DECISIONS.md)).
 - Not switching the world to linear filtering (crisp integer scale is the goal).

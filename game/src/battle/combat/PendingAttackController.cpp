@@ -1,8 +1,10 @@
 #include "battle/combat/PendingAttackController.h"
 
 #include <algorithm>
+#include <cstdlib>
 
 #include "battle/unit/Unit.h"
+#include "config/UiTuning.h"
 #include "battle/map/Grid.h"
 #include "battle/map/BattleMap.h"
 #include "battle/map/AttackRange.h"
@@ -27,9 +29,6 @@ void PendingAttackController::begin(Unit *active, Vec2i targetPos, Unit *directT
         for (Unit *u : units)
             if (u && !u->isDead() && (skill->targetAllUnits || u->getTeam() != active->getTeam()))
                 m_targets.push_back(u);
-        const auto selected = std::find(m_targets.begin(), m_targets.end(), directTarget);
-        if (selected != m_targets.end())
-            m_focus = static_cast<int>(selected - m_targets.begin());
     }
     else if (skill && skill->area > 0)
     {
@@ -50,6 +49,42 @@ void PendingAttackController::begin(Unit *active, Vec2i targetPos, Unit *directT
     else if (directTarget)
     {
         m_targets.push_back(directTarget);
+    }
+
+    if (skill && (skill->area > 0 || skill->targetsAll()))
+    {
+        const Vec2i origin = active->getPosition();
+        const bool hasAimTarget = !skill->targetsAll() &&
+            std::any_of(m_targets.begin(), m_targets.end(),
+                        [targetPos](const Unit *u) { return u->getPosition() == targetPos; });
+        const auto priority = [&](const Unit *u)
+        {
+            if (hasAimTarget && u->getPosition() == targetPos)
+                return 0;
+            if (!hasAimTarget && u->getTeam() != active->getTeam())
+                return 0;
+            return 1;
+        };
+        std::stable_sort(m_targets.begin(), m_targets.end(), [&](const Unit *a, const Unit *b)
+        {
+            const Vec2i pa = a->getPosition();
+            const Vec2i pb = b->getPosition();
+            if (priority(a) != priority(b))
+                return priority(a) < priority(b);
+            const int da = std::abs(pa.x - origin.x) + std::abs(pa.y - origin.y);
+            const int db = std::abs(pb.x - origin.x) + std::abs(pb.y - origin.y);
+            if (Tuning::Camera::kTargetOrder == Tuning::Camera::TargetOrder::NearestCaster && da != db)
+                return da < db;
+            if (pa.y != pb.y)
+                return pa.y < pb.y;
+            return pa.x < pb.x;
+        });
+        if (skill->targetsAll() && directTarget)
+        {
+            const auto selected = std::find(m_targets.begin(), m_targets.end(), directTarget);
+            if (selected != m_targets.end())
+                m_focus = static_cast<int>(selected - m_targets.begin());
+        }
     }
 
     for (Unit *u : m_targets)

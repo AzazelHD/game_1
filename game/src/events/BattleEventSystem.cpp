@@ -1,6 +1,7 @@
 #include "events/BattleEventSystem.h"
 
 #include <algorithm>
+#include <unordered_set>
 
 void BattleEventSystem::initialize(const BattleDefinition &definition, Callbacks callbacks)
 {
@@ -9,6 +10,25 @@ void BattleEventSystem::initialize(const BattleDefinition &definition, Callbacks
     m_variables.clear();
     m_firedOnce.clear();
     m_turn = 0;
+}
+
+bool BattleEventSystem::restore(const Snapshot &snapshot)
+{
+    if (snapshot.turn < 0)
+        return false;
+
+    std::unordered_set<int> seen;
+    for (int index : snapshot.firedOnce)
+    {
+        if (index < 0 || index >= static_cast<int>(m_events.size()) ||
+            !m_events[static_cast<std::size_t>(index)].once || !seen.insert(index).second)
+            return false;
+    }
+
+    m_variables = snapshot.variables;
+    m_firedOnce = snapshot.firedOnce;
+    m_turn = snapshot.turn;
+    return true;
 }
 
 void BattleEventSystem::emit(BattleTriggerType trigger)

@@ -26,7 +26,13 @@ class Font;
 class ConfirmWindow : public UIWindow
 {
 public:
-    explicit ConfirmWindow(WindowId id);
+    enum class DefaultChoice
+    {
+        Cancel,
+        Confirm
+    };
+
+    ConfirmWindow(WindowId id, DefaultChoice defaultChoice);
 
     void setFont(const Font *font) { m_font = font; }
     // Optional: buttons/prompts can differ in size (e.g. a heading-sized

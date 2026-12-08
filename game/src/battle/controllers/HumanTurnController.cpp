@@ -123,24 +123,25 @@ void HumanTurnController::handleActiveTurn(const Input &input)
         if (input.isKeyPressed(KeyCode::Accept, false))
         {
             Vec2i targetPos = ctx.cursor.getPosition();
-            Unit *target = unitAt(ctx.session.getUnitPtrs(), targetPos, /*enemiesOnly=*/!supportive);
+            const bool areaSkill = curSkill && curSkill->area > 0;
+            Unit *target = unitAt(ctx.session.getUnitPtrs(), targetPos, /*enemiesOnly=*/!supportive && !areaSkill);
             // Supportive cast on a hostile tile / hostile cast on a friendly
             // tile is not allowed. For single-target (area 0) the tile must
             // even hold a unit at all.
-            if (target && supportive && target->getTeam() != active->getTeam())
+            if (!areaSkill && target && supportive && target->getTeam() != active->getTeam())
             {
                 refuse();
                 return;
             }
-            if (target && !supportive && target->getTeam() == active->getTeam())
+            if (!areaSkill && target && !supportive && target->getTeam() == active->getTeam())
             {
                 refuse();
                 return;
             }
 
-            bool canAttack = (target != nullptr);
+            bool canAttack = !areaSkill && (target != nullptr);
 
-            if (!canAttack && curSkill && curSkill->area > 0 &&
+            if (areaSkill &&
                 AttackRange::canTarget(ctx.grid, ctx.battleMap, active->getPosition(),
                                        targetPos, ctx.currentRangeRule))
             {

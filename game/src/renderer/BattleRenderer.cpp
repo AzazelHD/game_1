@@ -9,6 +9,7 @@
 #include "config/GameConstants.h"
 #include "renderer/BattleRenderer.h"
 #include "battle/map/BattleMap.h"
+#include "battle/combat/SkillEffects.h"
 #include "battle/unit/Unit.h"
 #include "ui/Cursor.h"
 #include "ui/UnitPortrait.h"
@@ -84,6 +85,29 @@ namespace
 BattleRenderer::BattleRenderer(Renderer *renderer)
     : m_renderer(renderer)
 {
+}
+
+std::optional<BattleRenderer::StatusIndicator> BattleRenderer::statusIndicator(const Unit &unit, double elapsed, bool acting)
+{
+    const auto &statuses = unit.getStatuses();
+    const auto &mods = unit.getStatMods();
+    const std::size_t count = statuses.size() + mods.size();
+    if (acting || unit.isDead() || count == 0)
+        return std::nullopt;
+
+    constexpr double visibleSeconds = 1.0;
+    constexpr double slotSeconds = 1.5;
+    const double cycleTime = std::fmod(std::max(elapsed, 0.0), slotSeconds * static_cast<double>(count));
+    if (std::fmod(cycleTime, slotSeconds) >= visibleSeconds)
+        return std::nullopt;
+    const auto index = static_cast<std::size_t>(cycleTime / slotSeconds);
+    if (index < statuses.size())
+    {
+        const StatusInfo &info = statusInfo(statuses[index].type);
+        return StatusIndicator{info.label[0], info.harmful};
+    }
+    const TemporaryStatMod &mod = mods[index - statuses.size()];
+    return StatusIndicator{skill_effects::statKindLabel(mod.stat)[0], mod.amount < 0};
 }
 
 void BattleRenderer::drawScene(const BattleRendererContext &ctx) const
@@ -170,6 +194,47 @@ void BattleRenderer::drawScene(const BattleRendererContext &ctx) const
                     drawAnimatingUnit(ctx, s, halfTW, halfTH, unitRender);
             }
         }
+    }
+    drawStatusIndicators(ctx, s, halfTW, halfTH);
+}
+
+void BattleRenderer::drawStatusIndicators(const BattleRendererContext &ctx, float s, float halfTW, float halfTH) const
+{
+    const Font *font = FontManager::instance().get(FontRole::Body);
+    if (!font)
+        return;
+
+    for (const Unit *unit : ctx.units)
+    {
+        if (!unit)
+            continue;
+        const auto indicator = statusIndicator(*unit, ctx.statusIndicatorTime, unit == ctx.actingUnit);
+        if (!indicator)
+            continue;
+
+        Vec2f tile{static_cast<float>(unit->getPosition().x), static_cast<float>(unit->getPosition().y)};
+        float height = ctx.battleMap.isValid(unit->getPosition().x, unit->getPosition().y)
+                           ? static_cast<float>(ctx.battleMap.at(unit->getPosition().x, unit->getPosition().y).height)
+                           : 0.0f;
+        if (ctx.movementAnimation && ctx.movementAnimation->animatingUnit() == unit)
+        {
+            tile = ctx.movementAnimation->getVisualTilePos();
+            height = ctx.movementAnimation->getVisualHeight();
+        }
+        const Vec2f anchor = ctx.camera.tileToScreen(tile);
+        const std::string letter(1, indicator->letter);
+        const Vec2f textSize = m_renderer->measureText(font, letter);
+        const float bubbleRadius = std::max(textSize.x, textSize.y) * 0.5f + 3.0f * s;
+        const Vec2f bubble{anchor.x, anchor.y - height * halfTH - halfTH - 6.0f * s -
+                                         halfTW * 0.6f - bubbleRadius - 4.0f * s};
+        m_renderer->setBlendMode(Renderer::BlendMode::Blend);
+        m_renderer->setDrawColor(Color{35, 35, 45, 255});
+        m_renderer->fillCircle(bubble, bubbleRadius + s);
+        m_renderer->setDrawColor(Color{250, 250, 245, 255});
+        m_renderer->fillCircle(bubble, bubbleRadius);
+        const Color color = indicator->harmful ? Color{175, 35, 55, 255} : Color{35, 90, 175, 255};
+        m_renderer->renderText(font, letter, Vec2f{bubble.x - textSize.x * 0.5f, bubble.y - textSize.y * 0.5f},
+                               color, true, false, false);
     }
 }
 

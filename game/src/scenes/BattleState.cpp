@@ -44,6 +44,8 @@
 #include "ui/windows/ConfirmWindow.h"
 #include "ui/windows/DialogWindow.h"
 #include "data/SkillLoader.h"
+#include "data/BattleSaveCodec.h"
+#include "data/SaveManager.h"
 #include "data/UnitLoader.h"
 #include "engine/ui/TextBlock.h"
 
@@ -162,6 +164,7 @@ void BattleState::onEnter()
     m_currentRangeRule = RangeRule{};
     m_session.init({});
     m_floatingText.clear();
+    m_statusIndicatorTime = 0.0;
     m_pendingRewardXp.clear();
     m_rewardXpAwarded = false;
     m_rewardGold = 0;
@@ -194,6 +197,7 @@ void BattleState::onEnter()
     m_pendingResolution = PendingResolution::None;
     m_pendingActor = nullptr;
     m_pendingTarget = nullptr;
+    m_pendingEnemyAttack.reset();
     m_pendingActionLabel.clear();
     m_topBattleText.clear();
 
@@ -315,13 +319,21 @@ void BattleState::onEnter()
     m_unitPanelWindow = m_uiManager.push<UnitPanelWindow>(WindowId::BattleUnitPanel);
     m_unitPanelWindow->setFont(FontManager::instance().get(FontRole::Body));
 
-    auto *deploymentWindow = m_uiManager.push<DeploymentWindow>(WindowId::BattleDeployment);
-    deploymentWindow->setFont(FontManager::instance().get(FontRole::Body));
-    m_deploymentPhase.setDeploymentWindow(deploymentWindow);
+    if (m_request.resumePayload.empty())
+    {
+        auto *deploymentWindow = m_uiManager.push<DeploymentWindow>(WindowId::BattleDeployment);
+        deploymentWindow->setFont(FontManager::instance().get(FontRole::Body));
+        m_deploymentPhase.setDeploymentWindow(deploymentWindow);
+    }
+    else
+    {
+        m_deploymentPhase.setDeploymentWindow(nullptr);
+    }
 
     m_battleMenu.closeAllMenus();
 
-    m_deploymentPhase.initializeDeploymentPhase();
+    if (m_request.resumePayload.empty())
+        m_deploymentPhase.initializeDeploymentPhase();
 
     m_eventSystem.initialize(*m_battleDefinition,
                              BattleEventSystem::Callbacks{
@@ -347,14 +359,46 @@ void BattleState::onEnter()
     // player and combat starts immediately, so the facing picker (and its
     // repurposed Esc) is never shown before facing has been taught. Real
     // battles still use the full deployment phase.
-    if (m_request.tutorial)
+    if (m_request.tutorial && m_request.resumePayload.empty())
         m_deploymentPhase.autoDeployForTutorial();
 
-    // Open on the cursor (the spawn tile during deployment). The camera drive
-    // lives in update(), which returns early while the transition plays, so this
-    // has to happen before the fade-in or the battle would open on the map origin
-    // and then visibly pan once control starts.
+    if (!m_request.resumePayload.empty())
     {
+        if (!restoreBattleSnapshot(m_request.resumePayload))
+        {
+            LOG_ERROR("Battle", "Unable to restore the consumed battle save; returning to title");
+            m_sm.replace(std::make_unique<MainMenuState>(m_sm, m_renderer, true));
+            return;
+        }
+    }
+    else if (m_request.tutorial && m_flowPhase == BattleFlowPhase::Combat)
+    {
+        applyBattleLayout(computeBattleLayout(outputSize.x, outputSize.y, BattleLayoutMode::Fullscreen));
+        const Vec2f view = m_camera.getViewportSize();
+        const Vec2f centerTile{(static_cast<float>(m_mapData.width) - 1.0f) * 0.5f,
+                               (static_cast<float>(m_mapData.height) - 1.0f) * 0.5f};
+        Vec2f center = tileToIso(centerTile, m_mapData.tileWidth, m_mapData.tileHeight);
+        center.y -= m_camera.getMapBoundsTopExtra() * 0.5f;
+        const float scale = m_camera.getZoom() * m_camera.getRenderScale();
+        m_camera.setOffset(center - view * (0.5f / scale));
+        m_previousCamera = m_camera;
+        if (const Unit *first = m_session.getCurrentUnit())
+        {
+            const Vec2i tile = first->getPosition();
+            const int height = m_battleMap.isValid(tile.x, tile.y)
+                                   ? m_battleMap.at(tile.x, tile.y).height : 0;
+            m_battleCamera.startBattleIntro(
+                m_camera, view,
+                Vec2f{static_cast<float>(m_mapData.tileWidth), static_cast<float>(m_mapData.tileHeight)},
+                tile, height);
+        }
+    }
+    else
+    {
+        // Open on the cursor (the spawn tile during deployment). The camera drive
+        // lives in update(), which returns early while the transition plays, so this
+        // has to happen before the fade-in or the battle would open on the map origin
+        // and then visibly pan once control starts.
         m_battleCamera.frameCursor(m_camera, playSize, makeCameraContext());
         m_previousCamera = m_camera;
     }
@@ -442,6 +486,7 @@ void BattleState::beginUnitWalk(Unit *unit, Vec2i dest, bool exhaustMovement, st
 
     if (result.teleport)
     {
+        focusActionUnit(*unit);
         if (onComplete)
             onComplete();
         return;
@@ -452,7 +497,15 @@ void BattleState::beginUnitWalk(Unit *unit, Vec2i dest, bool exhaustMovement, st
     for (const Vec2i &tile : result.path)
         heights.push_back(m_battleMap.at(tile.x, tile.y).height);
 
-    m_movementAnimation.begin(unit, std::move(result.path), std::move(heights), std::move(onComplete));
+    const std::uint64_t generation = m_session.unitGeneration(unit);
+    m_movementAnimation.begin(unit, std::move(result.path), std::move(heights),
+                              [this, unit, generation, onComplete = std::move(onComplete)]()
+                              {
+                                  if (generation != 0 && m_session.unitGeneration(unit) == generation)
+                                      focusActionUnit(*unit);
+                                  if (onComplete)
+                                      onComplete();
+                              });
 }
 
 BattleState::HumanTurnContext BattleState::makeHumanTurnContext()
@@ -600,19 +653,22 @@ BattleCameraController::Context BattleState::makeCameraContext()
                             m_humanTurnPhase == HumanTurnPhase::AttackConfirm &&
                             m_pendingResolution == PendingResolution::None;
     ctx.centerCursor = confirming;
-    if (confirming || (global && m_pendingResolution == PendingResolution::PlayerConfirmedAttack))
+    if (confirming)
         ctx.centerOnIso = m_attackResolution.pendingAttack().focusedTargetCenter(
             m_battleMap, m_mapData.tileWidth, m_mapData.tileHeight);
-    else if (global && m_pendingResolution == PendingResolution::ResolvingHits)
+    else if ((m_pendingResolution == PendingResolution::PlayerConfirmedAttack ||
+              (m_pendingResolution == PendingResolution::ResolvingHits &&
+               m_attackResolution.areaEffectActive())) && m_pendingActor)
+    {
+        ctx.centerOnIso = battleworld::tileSurfaceIso(
+            m_battleMap, m_pendingActor->getPosition(), m_mapData.tileWidth, m_mapData.tileHeight);
+    }
+    else if (m_pendingResolution == PendingResolution::ResolvingHits)
     {
         ctx.quickCenter = true;
-        if (Unit *target = m_attackResolution.currentHitTarget())
-            ctx.centerOnIso = battleworld::tileSurfaceIso(
-                m_battleMap, target->getPosition(), m_mapData.tileWidth, m_mapData.tileHeight);
+        ctx.centerOnIso = m_attackResolution.currentHitCenter();
     }
-    ctx.frameActionMidpoint = !global &&
-                             (m_pendingResolution == PendingResolution::PlayerConfirmedAttack ||
-                              m_pendingResolution == PendingResolution::ResolvingHits);
+    ctx.frameActionMidpoint = false;
     if (ctx.frameActionMidpoint || ctx.phase != BattleCameraController::Phase::Free)
     {
         if (Unit *caster = m_pendingActor ? m_pendingActor : m_session.getCurrentUnit())
@@ -745,6 +801,12 @@ void BattleState::processUIEvents(Unit *active)
             continue;
         }
 
+        if (event.windowId == WindowId::SaveLoadError && event.type == UIEventType::DialogFinished)
+        {
+            m_uiManager.popById(WindowId::SaveLoadError);
+            continue;
+        }
+
         if (m_deploymentPhase.handleUIEvent(event))
             continue;
 
@@ -769,10 +831,18 @@ void BattleState::preparePendingAttack(Unit *active, Vec2i targetPos, Unit *dire
     m_attackResolution.prepare(active, targetPos, directTarget, skill);
 }
 
-bool BattleState::isGlobalTargetCameraReady()
+bool BattleState::isActionCameraReady()
 {
     const auto focus = makeCameraContext().centerOnIso;
     return focus && m_battleCamera.isCenteredOn(m_camera, m_camera.getViewportSize(), *focus);
+}
+
+void BattleState::focusActionUnit(const Unit &unit)
+{
+    const Vec2i tile = unit.getPosition();
+    const int height = m_battleMap.isValid(tile.x, tile.y)
+                           ? m_battleMap.at(tile.x, tile.y).height : 0;
+    m_battleCamera.startTurnFocus(tile, height);
 }
 
 void BattleState::flashInvalidTarget()
@@ -996,7 +1066,10 @@ void BattleState::handleInput()
                         // strand the player at a loss. Use the system-menu Quit
                         // to skip back to the world map instead.
                         m_battleLeaveTutorialRetry = false;
-                        m_sm.replace(std::make_unique<BattleState>(m_sm, m_renderer, m_request, m_onBattleFinished));
+                        BattleRequest retryRequest = m_request;
+                        retryRequest.resumePayload.clear();
+                        m_sm.replace(std::make_unique<BattleState>(
+                            m_sm, m_renderer, std::move(retryRequest), m_onBattleFinished));
                     }
                     else if (m_onBattleFinished)
                         m_onBattleFinished(m_battleLeaveWin);
@@ -1009,6 +1082,15 @@ void BattleState::handleInput()
 
     if (m_transition.isActive())
         return;
+
+    if (m_pendingResolution == PendingResolution::PlayerConfirmedAttack ||
+        m_pendingResolution == PendingResolution::ResolvingHits)
+    {
+        Input::instance().consumeKey(KeyCode::Accept);
+        Input::instance().consumeKey(KeyCode::Q);
+        Input::instance().consumeKey(KeyCode::E);
+        return;
+    }
 
     // ── Cast confirmation ────────────────────────────────────────────────
     // The player has locked a tile: the splash is fixed and the preview box is
@@ -1041,6 +1123,8 @@ void BattleState::handleInput()
             const bool global = skill != m_skillDB.end() && skill->second.targetsAll();
             m_attackResolution.cancel();
             m_cursor.setPosition(center);
+            if (!global)
+                m_battleCamera.releaseFocusToCursor();
             m_damagePreview.hide();
             if (global)
             {
@@ -1071,7 +1155,8 @@ void BattleState::handleInput()
             m_pendingTarget = m_attackResolution.pendingAttack().focusedTarget();
             m_pendingResolution = PendingResolution::PlayerConfirmedAttack;
             m_damagePreview.hide();
-            m_turnTimer = 0.5f;
+            m_turnTimer = std::max(Tuning::Camera::kCasterHoldSeconds,
+                                   Tuning::Camera::kFocusMinimumDelaySeconds);
             m_turnState = TurnState::WaitingForAnimation;
             Input::instance().consumeKey(KeyCode::Accept);
             return;
@@ -1247,6 +1332,7 @@ void BattleState::handleInput()
 
 void BattleState::update(float dt)
 {
+    m_statusIndicatorTime += std::max(dt, 0.0f);
     // The window can be resized (or moved between window modes) mid-battle;
     // when the native output size changes, rebuild the framed layout so the
     // rails and the crisp integer world scaling stay correct.
@@ -1283,6 +1369,11 @@ void BattleState::update(float dt)
     if (m_battleCamera.isBattleIntroActive())
     {
         m_battleCamera.updateBattleIntro(dt, m_camera);
+        if (!m_battleCamera.isBattleIntroActive())
+        {
+            if (const Unit *first = m_session.getCurrentUnit())
+                focusActionUnit(*first);
+        }
         return;
     }
 
@@ -1373,6 +1464,8 @@ void BattleState::update(float dt)
     Vec2i cursorPos = m_cursor.getPosition();
 
     // ── Camera ───────────────────────────────────────────────────────────────
+    if (m_pendingResolution == PendingResolution::ResolvingHits)
+        m_attackResolution.refreshTargetPositions();
     updateCamera(dt);
 
     m_hoveredUnit = unitAt(m_session.getUnitPtrs(), cursorPos);
@@ -1399,6 +1492,27 @@ void BattleState::update(float dt)
         m_turnTimer -= dt;
         if (m_turnTimer <= 0.0f)
         {
+            if (m_pendingResolution == PendingResolution::ResolvingHits &&
+                m_attackResolution.areaEffectActive())
+            {
+                m_attackResolution.finishAreaEffect();
+                m_turnTimer = std::max(Tuning::Camera::kTargetHoldSeconds,
+                                       Tuning::Camera::kFocusMinimumDelaySeconds);
+                break;
+            }
+            if (m_pendingResolution == PendingResolution::ResolvingHits &&
+                m_attackResolution.hasPendingAdvance())
+            {
+                m_attackResolution.advanceFocus();
+                m_turnTimer = std::max(Tuning::Camera::kTargetHoldSeconds,
+                                       Tuning::Camera::kFocusMinimumDelaySeconds);
+                break;
+            }
+            if ((m_pendingResolution == PendingResolution::PlayerConfirmedAttack ||
+                 (m_pendingResolution == PendingResolution::ResolvingHits &&
+                  m_attackResolution.currentHitCenter())) &&
+                !isActionCameraReady())
+                break;
             if (m_pendingResolution == PendingResolution::PlayerConfirmedAttack)
             {
                 const SkillData *skill = nullptr;
@@ -1410,7 +1524,10 @@ void BattleState::update(float dt)
                 }
 
                 Unit *active = m_pendingActor ? m_pendingActor : m_session.getCurrentUnit();
-                m_attackResolution.beginResolution(active, skill);
+                const bool enemyAction = m_pendingEnemyAttack.has_value();
+                m_attackResolution.beginResolution(active, skill, enemyAction,
+                                                   enemyAction ? &*m_pendingEnemyAttack : nullptr);
+                m_pendingEnemyAttack.reset();
                 break;
             }
 
@@ -1445,8 +1562,7 @@ void BattleState::update(float dt)
 
                 const SkillData basicAttack = basicAttackSkill();
                 EnemyAI::EnemyTurnPlan plan = EnemyAI::planTurn(*active, m_grid, m_battleMap,
-                                                              m_session.getUnitPtrs(), &m_skillDB,
-                                                              &basicAttack);
+                                                              m_session.getUnitPtrs(), &basicAttack);
 
                 // Parked here (no-op case in the switch) until the walk (if
                 // any) finishes and its onComplete callback below resumes
@@ -1458,13 +1574,11 @@ void BattleState::update(float dt)
                     beginUnitWalk(active, plan.destination, true,
                                   [this, active, plan]()
                                   {
-                                      active->exhaustMovement();
                                       resolveEnemyAttack(*active, plan);
                                   });
                 }
                 else
                 {
-                    active->exhaustMovement();
                     resolveEnemyAttack(*active, plan);
                 }
                 break;
@@ -1554,6 +1668,160 @@ void BattleState::quitFromSystemMenu()
     startBattleEnd(false);
 }
 
+bool BattleState::canSaveBattle() const
+{
+    const Unit *active = m_session.getCurrentUnit();
+    return !m_request.resumedFromOneTimeSave &&
+           m_flowPhase == BattleFlowPhase::Combat &&
+           m_playerControlMode == PlayerControlMode::Human &&
+           m_humanTurnPhase == HumanTurnPhase::FreeCursor &&
+           m_turnState == TurnState::ProcessingTurn &&
+           m_pendingResolution == PendingResolution::None &&
+           active && !active->isDead() && active->getTeam() == 0 &&
+           !m_uiManager.hasBlockingWindow() &&
+           !m_transition.isActive() && !m_battleCamera.isBattleIntroActive() &&
+           !m_battleEndPending && !m_battleEndFading &&
+           !m_showVictoryOverlay && !m_showDefeatOverlay &&
+           !isActionPlaying() && !m_combatAnimations.isActive();
+}
+
+void BattleState::saveAndQuitFromSystemMenu()
+{
+    if (!canSaveBattle())
+    {
+        LOG_ERROR("Battle", "Battle save requested outside a stable player-control state");
+        auto *dialog = m_uiManager.push<DialogWindow>(WindowId::SaveLoadError);
+        dialog->setFont(FontManager::instance().get(FontRole::Body));
+        dialog->start({DialogWindow::Line{
+            .speaker = "Save",
+            .text = "Battle saving is only available while waiting for your move."}});
+        return;
+    }
+
+    PartyContext &party = PartyContext::instance();
+    party.ensureInitialized();
+    CampaignSave campaign;
+    campaign.worldNodeId = m_request.returnWorldNodeId;
+    campaign.gold = party.gold();
+    campaign.roster = party.roster().units();
+    campaign.partyMemberIds = party.party().memberIds();
+    campaign.inventoryJson = party.inventory().toJson();
+    campaign.questLogJson = party.questLog().toJson();
+    campaign.controlsTutorialShown = party.controlsTutorialShown();
+    campaign.battleControlsTutorialShown = party.battleControlsTutorialShown();
+
+    BattleSnapshot snapshot;
+    snapshot.mapPath = m_request.mapPath;
+    snapshot.returnWorldNodeId = m_request.returnWorldNodeId;
+    snapshot.tutorial = m_request.tutorial;
+    snapshot.session = m_session.snapshot();
+    snapshot.map = m_battleMap.snapshot();
+    snapshot.events = m_eventSystem.snapshot();
+    snapshot.randomState = CombatSystem::randomState();
+    snapshot.pendingRewardXp = m_pendingRewardXp;
+    snapshot.cursorPosition = m_cursor.getPosition();
+    snapshot.cameraOffset = m_camera.getOffset();
+    snapshot.worldZoom = m_worldZoom;
+    snapshot.cameraRotation = static_cast<int>(m_camera.getRotation());
+    snapshot.moveStartPosition = m_moveStartPos;
+    snapshot.moveStartPointsLeft = m_moveStartPointsLeft;
+    snapshot.canUndoLastMove = m_canUndoLastMove;
+    snapshot.selectedSkillId = m_selectedSkillId;
+    snapshot.battleTutorialPending = m_battleTutorialPending;
+    snapshot.tutorialDeployTipShown = m_tutorialDeployTipShown;
+    snapshot.tutorialTips = {m_tipActionMenuShown, m_tipMoveShown, m_tipAttackShown,
+                             m_tipDefendShown, m_tipWaitShown, m_tipSkillShown};
+    snapshot.topBattleText = m_topBattleText;
+
+    if (!SaveManager::instance().saveBattle(campaign, BattleSaveCodec::encode(snapshot)))
+    {
+        LOG_ERROR("Battle", "Unable to write the battle save");
+        auto *dialog = m_uiManager.push<DialogWindow>(WindowId::SaveLoadError);
+        dialog->setFont(FontManager::instance().get(FontRole::Body));
+        dialog->start({DialogWindow::Line{
+            .speaker = "Save",
+            .text = "Unable to save the battle. Check disk access and try again."}});
+        return;
+    }
+
+    LOG_INFO("Battle", "Saved battle and returned to title");
+    m_sm.replace(std::make_unique<MainMenuState>(m_sm, m_renderer, true));
+}
+
+bool BattleState::restoreBattleSnapshot(const std::string &payload)
+{
+    try
+    {
+        BattleSnapshot snapshot;
+        if (!BattleSaveCodec::decode(nlohmann::json::parse(payload), snapshot))
+            return false;
+        if (snapshot.mapPath != m_request.mapPath ||
+            snapshot.returnWorldNodeId != m_request.returnWorldNodeId ||
+            snapshot.tutorial != m_request.tutorial ||
+            snapshot.session.result != BattleResult::Ongoing ||
+            snapshot.session.timeline.empty() ||
+            !m_battleMap.isValid(snapshot.cursorPosition.x, snapshot.cursorPosition.y))
+            return false;
+
+        if (!m_session.restore(snapshot.session) ||
+            !m_battleMap.restore(snapshot.map) ||
+            !m_eventSystem.restore(snapshot.events) ||
+            !CombatSystem::restoreRandomState(snapshot.randomState))
+            return false;
+
+        Unit *active = m_session.getCurrentUnit();
+        if (!active || active->isDead() || active->getTeam() != 0)
+            return false;
+        for (const Unit &unit : m_session.getUnits())
+            if (!m_battleMap.isValid(unit.getPosition().x, unit.getPosition().y))
+                return false;
+
+        for (int row = 0; row < m_grid.getHeight(); ++row)
+            for (int col = 0; col < m_grid.getWidth(); ++col)
+                m_grid.getTile(Vec2i{col, row}).occupied = false;
+        for (Unit *unit : m_session.getUnitPtrs())
+            m_grid.getTile(unit->getPosition()).occupied = true;
+
+        m_pendingRewardXp = std::move(snapshot.pendingRewardXp);
+        m_cursor.setPosition(snapshot.cursorPosition);
+        m_worldZoom = snapshot.worldZoom;
+        applyWorldZoom();
+        m_camera.setRotation(static_cast<Camera::Rotation>(snapshot.cameraRotation));
+        m_camera.setOffset(snapshot.cameraOffset);
+        m_previousCamera = m_camera;
+        m_moveStartPos = snapshot.moveStartPosition;
+        m_moveStartPointsLeft = snapshot.moveStartPointsLeft;
+        m_canUndoLastMove = snapshot.canUndoLastMove;
+        m_selectedSkillId = std::move(snapshot.selectedSkillId);
+        m_battleTutorialPending = snapshot.battleTutorialPending;
+        m_tutorialDeployTipShown = snapshot.tutorialDeployTipShown;
+        m_tipActionMenuShown = snapshot.tutorialTips[0];
+        m_tipMoveShown = snapshot.tutorialTips[1];
+        m_tipAttackShown = snapshot.tutorialTips[2];
+        m_tipDefendShown = snapshot.tutorialTips[3];
+        m_tipWaitShown = snapshot.tutorialTips[4];
+        m_tipSkillShown = snapshot.tutorialTips[5];
+        m_topBattleText = std::move(snapshot.topBattleText);
+        m_flowPhase = BattleFlowPhase::Combat;
+        m_playerControlMode = PlayerControlMode::Human;
+        m_humanTurnPhase = HumanTurnPhase::FreeCursor;
+        m_turnState = TurnState::ProcessingTurn;
+        if (m_unitPanelWindow)
+            m_unitPanelWindow->clearPanels();
+        return true;
+    }
+    catch (const nlohmann::json::exception &error)
+    {
+        LOG_ERROR("Battle", "Malformed battle save payload: %s", error.what());
+        return false;
+    }
+    catch (const std::exception &error)
+    {
+        LOG_ERROR("Battle", "Unable to reconstruct battle save: %s", error.what());
+        return false;
+    }
+}
+
 void BattleState::applyVictoryRewards()
 {
     if (m_rewardXpAwarded)
@@ -1580,9 +1848,9 @@ void BattleState::applyVictoryRewards()
         for (const std::string &key : m_battleDefinition->rewards.items)
         {
             const Gear *gear = ctx.gearCatalog().findByKey(key);
-            const bool delivered = ctx.receiveReward(key);
+            const bool known = ctx.receiveReward(key);
             const std::string rewardName = (gear ? gear->displayName : (key.empty() ? "<empty item key>" : key)) +
-                                           (delivered ? "" : " (pending)");
+                                           (known ? "" : " (unavailable)");
 
             bool counted = false;
             for (std::size_t i = 0; i < m_rewardDropNames.size(); ++i)
@@ -1710,7 +1978,6 @@ void BattleState::processCurrentTurn()
     if (statusTick.skippedTurn)
     {
         const char *label = statusTick.skipType == StatusType::Sleep ? "ASLEEP" : "STUNNED";
-        m_floatingText.enqueue(label, active->getPosition(), Color{210, 180, 120, 255});
         m_combatAnimations.enqueue(statusTick.skipType == StatusType::Sleep ? "sleep" : "stun",
                                    active->getPosition());
         LOG_INFO("Battle", "%s is %s and loses its turn",
@@ -1800,61 +2067,27 @@ void BattleState::advanceToNextUnit()
 void BattleState::resolveEnemyAttack(Unit &unit, const EnemyAI::EnemyTurnPlan &plan)
 {
     m_enemyActCommitted = true;
-    Unit *target = plan.target;
-    std::optional<Vec2i> areaCenter = plan.castCenter;
-    const SkillData basicAttack = basicAttackSkill();
-    const SkillData *skill = EnemyAI::revalidatePlannedSkill(plan, unit, m_grid, m_battleMap,
-                                                             m_session.getUnitPtrs(), m_skillDB, basicAttack);
-    if (!skill && plan.action == EnemyAI::EnemyTurnPlan::Action::Automatic)
+    if (plan.action != EnemyAI::EnemyTurnPlan::Action::BasicAttack || !plan.target)
     {
-        areaCenter.reset();
-        skill = EnemyAI::chooseOffensiveSkill(unit, target, m_grid, m_battleMap,
-                                               m_session.getUnitPtrs(), m_skillDB, basicAttack);
-    }
-    if (!skill && !plan.skillId.empty())
-        LOG_WARN("Battle", "Enemy skill %s became invalid; falling back to a basic attack", plan.skillId.c_str());
-    if (skill)
-    {
-        m_attackResolution.pendingSkillId() = skill->id;
-        m_pendingTarget = target;
-        m_pendingActionLabel = skill->name;
-        m_topBattleText = skill->name;
-        m_attackResolution.prepare(&unit, areaCenter.value_or(target->getPosition()), target, skill, false);
-        m_turnState = TurnState::WaitingForAnimation;
-        m_attackResolution.beginResolution(&unit, skill, true);
+        finishEnemyAction();
         return;
     }
 
-    const EnemyAttackResult atk = EnemyAI::resolveAttack(unit, target, m_grid, m_battleMap,
+    const SkillData basicAttack = basicAttackSkill();
+    const EnemyAttackResult atk = EnemyAI::resolveAttack(unit, plan.target, m_grid, m_battleMap,
                                                         m_session.getUnitPtrs(), basicAttack);
 
     m_pendingResolution = PendingResolution::EnemyAction;
 
     if (atk.attacked)
     {
-        // Apply through the session so victory/defeat and death detection
-        // stay in sync with the player's path.
-        m_session.applyDamage(*atk.target, atk.result);
-        if (atk.target->isDead() && atk.target->getTeam() != 0)
-            m_eventSystem.emit(BattleTriggerType::OnUnitDeath);
-
-        if (atk.result.hit)
-        {
-            m_floatingText.enqueue(std::to_string(atk.result.damage), atk.target->getPosition(),
-                                   Color{255, 90, 90, 255});
-            m_combatAnimations.enqueue("hit_impact", atk.target->getPosition());
-        }
-        else
-        {
-            m_floatingText.enqueue("MISS", atk.target->getPosition(), Color{200, 200, 200, 255});
-            m_combatAnimations.enqueue("dodge", atk.target->getPosition());
-        }
-
-        // Pause briefly so the damage number + ring are readable, then the
-        // next WaitingForAnimation tick (with m_enemyActionResolved) closes
-        // the turn.
-        m_enemyActionResolved = true;
-        m_turnTimer = 0.45f;
+        m_attackResolution.pendingSkillId() = basicAttack.id;
+        m_attackResolution.prepare(&unit, atk.target->getPosition(), atk.target, &basicAttack, false);
+        m_pendingTarget = atk.target;
+        m_pendingEnemyAttack = atk.result;
+        m_pendingResolution = PendingResolution::PlayerConfirmedAttack;
+        m_turnTimer = std::max(Tuning::Camera::kCasterHoldSeconds,
+                               Tuning::Camera::kFocusMinimumDelaySeconds);
         m_turnState = TurnState::WaitingForAnimation;
         return;
     }
@@ -2045,6 +2278,11 @@ void BattleState::renderSceneAndOverlays(const Camera &renderCam)
         .hideCursor = actionPlaying || !isHumanTurn() ||
                       (m_humanTurnPhase == HumanTurnPhase::ChooseFacing) ||
                       (m_flowPhase == BattleFlowPhase::Deployment && m_deploymentPhase.isChoosingFacing()),
+        .actingUnit = (m_pendingResolution == PendingResolution::PlayerConfirmedAttack ||
+                       m_pendingResolution == PendingResolution::ResolvingHits ||
+                       (m_pendingResolution == PendingResolution::EnemyAction && m_enemyActCommitted))
+                          ? m_pendingActor : nullptr,
+        .statusIndicatorTime = m_statusIndicatorTime,
     };
 
     if (m_flowPhase == BattleFlowPhase::Combat &&

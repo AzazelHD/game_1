@@ -1,18 +1,21 @@
 # Tuning — where do I change X?
 
 Quick map of the designer-facing knobs. Edit, rebuild (`tools\build_debug.bat`), look.
-Most battle knobs live in one file: [`game/src/config/UiTuning.h`](../game/src/config/UiTuning.h).
+Most battle knobs live in one file: [`game/src/config/UiTuning.h`](../../game/src/config/UiTuning.h).
 
 ## Camera (`Tuning::Camera` in `config/UiTuning.h`)
 
 | I want to…                                   | Change                          | Notes |
 |----------------------------------------------|---------------------------------|-------|
 | Pan earlier/later horizontally               | `kDeadZoneFractionX` (0.55)     | Margin per side = `(1 - f) / 2` of the play-field width, so it scales with the window. Higher = pans later, lower = more board visible beside the cursor. Tiles visible beside the cursor ≈ `1 + margin / (tileW / 2 × z)`. At 720p / zoom 1.35 (play field 820 px, `z` = 2.7): 0.80 → 2.3, 0.70 → 2.9, 0.55 → 3.9, 0.50 → 4.3. |
-| Pan earlier/later vertically                 | `kDeadZoneFractionY` (0.70) | Cursor targeting uses the dead zone on both axes; walking units are followed on pannable axes. |
+| Pan earlier/later vertically                 | `kDeadZoneFractionY` (0.70) | Cursor targeting uses the dead zone on both axes; walking units are followed on both axes. |
 | Change top headroom above the cursor tile    | `kMarkerHeadroom` (= `Cursor::kHoverOffset`, 50) | World units reserved above the floor for the floating marker. It is tied to the marker's own reach: reserve less and the marker is clipped the moment the cursor sits on the dead zone's top edge. To shrink the top gap, shrink the marker (`Cursor::kHoverOffset`). Also raises the map's top scroll bound (`BattleState::computeCameraTopExtra`). |
 | Change the bottom gap                        | `floorSurfaceAt()` in `battle/systems/BattleCameraController.cpp` | Currently half a tile (the tile art hangs under the diamond). |
 | Make panning snappier/floatier               | `kEaseTau` (0.15 s)             | Smaller = snappier. |
-| Change target-selection pan duration         | `kTargetSelectionPanSeconds` (0.3 s) | Ease-in/ease-out; cycling again redirects from the current camera position. |
+| Change target-selection pan duration         | `kTargetSelectionPanSeconds` (0.3 s) | Reference duration for a 192-pixel pan; duration scales with distance and cycling redirects the current pan. |
+| Change target ordering                      | `kTargetOrder` | Nearest caster or map order; an occupied aim tile is prioritized. |
+| Change playback camera readiness             | `kFocusSettlePixels`, `kFocusMinimumDelaySeconds` | Animation waits for both camera settling and the minimum delay. |
+| Change caster and target holds              | `kCasterHoldSeconds`, `kTargetHoldSeconds` | Minimum holds; target text must finish before the next focus. |
 | Change battle-opening timing                 | `kBattleIntroPauseSeconds` (0.2 s), `kBattleIntroPanSeconds` (1 s) | The pause applies both before the banner and after the pan. |
 | Change cast/dialogue glide speed             | `kGlideSeconds` (0.2 s)         | |
 | Change slack at the map border               | `kMapEdgeMarginX` (48 px) / `kMapEdgeMarginY` (112 px) | Keeps edge unit sprites on screen when the map overflows; padding alone does not make an axis pannable. |
@@ -41,7 +44,7 @@ whole window).
 ## Deployment rails (`Tuning::Rails`)
 
 Rail width lives in `Tuning::Layout`; the card's internal proportions live in
-`Tuning::Rails`, both in [`game/src/config/UiTuning.h`](../game/src/config/UiTuning.h).
+`Tuning::Rails`, both in [`game/src/config/UiTuning.h`](../../game/src/config/UiTuning.h).
 
 | I want to…                                   | Change | Notes |
 |----------------------------------------------|--------|-------|

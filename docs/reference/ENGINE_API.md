@@ -1,15 +1,17 @@
 # Engine Public API — what to call, what to reuse
 
-Cheat-sheet for `game/src/`: the engine is the platform, this is what it already
-gives you. Split out of `../AGENTS.md` §14 (2026-10-19) — the agent rules stay
-there. The full engine reference is `engine/ARCHITECTURE.md`.
+Cheat-sheet for the game source: the engine is the platform, this is what it
+already gives you. Split out of [AGENTS.md](../../AGENTS.md) §14 (2026-10-19);
+the agent rules stay there. The full engine reference is the
+[engine architecture](../../../engine/docs/architecture/ARCHITECTURE.md).
 
 `game_1` is gameplay; the engine is the platform. When you need a
 primitive the engine already exposes, **call it**. Do not reimplement
 camera math, text rendering, focus loops, tile drawing, or Tiled parsing
-in `game/src/`. The engine headers are the only supported integration
-point (see §2 in the repo `../AGENTS.md`). This section is a cheat-sheet;
-`engine/ARCHITECTURE.md` is the full reference.
+in the game. The engine headers are the only supported integration
+point (see [AGENTS.md](../../AGENTS.md) §2). This section is a cheat-sheet;
+the [engine architecture](../../../engine/docs/architecture/ARCHITECTURE.md)
+is the full reference.
 
 ## 1. Where the public surface lives
 

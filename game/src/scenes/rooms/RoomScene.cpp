@@ -78,9 +78,9 @@ void RoomScene::say(const std::string &speaker, const std::string &text)
     say({DialogWindow::Line{.speaker = speaker, .text = text}});
 }
 
-void RoomScene::askConfirm(const std::string &prompt)
+void RoomScene::askConfirm(const std::string &prompt, ConfirmWindow::DefaultChoice defaultChoice)
 {
-    auto *confirm = m_ui.push<ConfirmWindow>(WindowId::RoomConfirm);
+    auto *confirm = m_ui.push<ConfirmWindow>(WindowId::RoomConfirm, defaultChoice);
     confirm->setFont(FontManager::instance().get(FontRole::Heading));
     confirm->setButtonFont(FontManager::instance().get(FontRole::Body));
     confirm->setPrompt(prompt);

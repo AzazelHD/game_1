@@ -8,6 +8,7 @@
 #include "ui/UIManager.h"
 #include "ui/kit/RoomTheme.h"
 #include "ui/windows/ButtonMenuWindow.h"
+#include "ui/windows/ConfirmWindow.h"
 #include "ui/windows/DialogWindow.h"
 
 #include <memory>
@@ -62,7 +63,7 @@ protected:
     void say(std::vector<DialogWindow::Line> lines);
     void say(const std::string &speaker, const std::string &text);
 
-    void askConfirm(const std::string &prompt);
+    void askConfirm(const std::string &prompt, ConfirmWindow::DefaultChoice defaultChoice);
 
     // Fade out, then pop back to the previous scene.
     void leave();

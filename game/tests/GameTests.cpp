@@ -2,18 +2,22 @@
 #include "battle/BattleSession.h"
 #include "battle/combat/PendingAttackController.h"
 #include "battle/combat/SkillEffects.h"
+#include "battle/combat/TurnQueue.h"
 #include "battle/map/BattleMap.h"
 #include "battle/map/Grid.h"
 #include "battle/map/Pathfinder.h"
 #include "battle/unit/Unit.h"
 #include "battle/ui/UnitPanelWindow.h"
 #include "data/SkillLoader.h"
+#include "data/BattleSaveCodec.h"
 #include "data/SaveManager.h"
 #include "data/UnitLoader.h"
 #include "engine/renderer/Camera.h"
 #include "inventory/GearCategory.h"
+#include "inventory/Gear.h"
 #include "inventory/GearCatalog.h"
 #include "renderer/BattleLayout.h"
+#include "renderer/BattleRenderer.h"
 #include "systems/AudioManager.h"
 #include "systems/QuestLog.h"
 #include "systems/PartyContext.h"
@@ -23,11 +27,13 @@
 #include "engine/core/App.h"
 #include "engine/input/Input.h"
 #include "ui/UIKeyRepeat.h"
+#include "ui/ConfirmDialogs.h"
 #include "ui/UIManager.h"
 #include "ui/UITheme.h"
 #include "ui/UnitPortrait.h"
 #include "ui/windows/SkillProgressionWindow.h"
 #include "ui/windows/UnitDetailWindow.h"
+#include "ui/windows/LootClaimWindow.h"
 #include "engine/renderer/Renderer.h"
 #include "world/WorldPathfinding.h"
 
@@ -66,6 +72,71 @@ namespace
         require(repeat.tick(0.016f, true), "steady repeat did not fire");
         require(!repeat.tick(0.f, false), "release fired");
         require(repeat.tick(0.f, true), "new press did not fire");
+    }
+
+    void testStatusIndicatorCycle()
+    {
+        UnitData data{};
+        data.name = "Test";
+        data.race = Race::Human;
+        data.gender = Gender::Female;
+        data.maxHp = 100;
+        Unit unit(data, getRaceData(data.race), getGenderData(data.gender), Vec2i{0, 0});
+        require(!BattleRenderer::statusIndicator(unit, 0.0, false), "empty unit showed a status");
+        unit.applyStatus(StatusType::Burn, 2, 1);
+        unit.applyStatus(StatusType::Barrier, 3, 0);
+        unit.applyStatMod(StatKind::Defense, -2, 1);
+        const auto burn = BattleRenderer::statusIndicator(unit, 0.0, false);
+        require(burn && burn->letter == 'B' && burn->harmful, "burn indicator missing");
+        require(!BattleRenderer::statusIndicator(unit, 1.1, false), "indicator did not pause");
+        const auto barrier = BattleRenderer::statusIndicator(unit, 1.6, false);
+        require(barrier && barrier->letter == 'B' && !barrier->harmful, "buff indicator missing");
+        const auto defense = BattleRenderer::statusIndicator(unit, 3.1, false);
+        require(defense && defense->letter == 'D' && defense->harmful, "stat debuff indicator missing");
+        require(!BattleRenderer::statusIndicator(unit, 0.0, true), "acting unit showed an indicator");
+        unit.removeStatus(StatusType::Burn);
+        const auto remaining = BattleRenderer::statusIndicator(unit, 0.0, false);
+        require(remaining && !remaining->harmful, "removed status remained in the cycle");
+        unit.resetTurn();
+        const auto afterExpiry = BattleRenderer::statusIndicator(unit, 1.6, false);
+        require(afterExpiry && !afterExpiry->harmful, "expired stat modifier remained in the cycle");
+        unit.kill();
+        require(!BattleRenderer::statusIndicator(unit, 0.0, false), "dead unit showed an indicator");
+    }
+
+    void testConfirmDialogDefaults()
+    {
+        App app("Confirmation defaults test", 1280, 720);
+        UIManager ui;
+        const auto acceptDefault = [&ui](auto pushConfirm)
+        {
+            ui.clear();
+            pushConfirm(ui);
+            SDL_Event event{};
+            event.type = SDL_EVENT_KEY_UP;
+            event.key.scancode = SDL_SCANCODE_RETURN;
+            require(SDL_PushEvent(&event) && Input::instance().pollEvents(),
+                    "could not reset confirmation input");
+            event.type = SDL_EVENT_KEY_DOWN;
+            require(SDL_PushEvent(&event) && Input::instance().pollEvents(),
+                    "could not press confirmation input");
+            ui.handleInput(Input::instance());
+            const std::vector<UIEvent> events = ui.drainEvents();
+            event.type = SDL_EVENT_KEY_UP;
+            require(SDL_PushEvent(&event) && Input::instance().pollEvents(),
+                    "could not release confirmation input");
+            require(events.size() == 1 && events.front().type == UIEventType::ConfirmResult,
+                    "confirmation did not emit exactly one result");
+            return events.front().confirmed;
+        };
+
+        require(!acceptDefault(pushDeleteSaveConfirm),
+                "delete-save confirmation should default to Cancel");
+        require(acceptDefault(pushStartBattleConfirm),
+                "start-battle confirmation should default to Confirm");
+        require(acceptDefault([](UIManager &manager)
+                              { pushSettingsExitConfirm(manager, "Save changes?"); }),
+                "settings exit should default to saving changes");
     }
 
     void testQuests()
@@ -465,11 +536,16 @@ namespace
     {
         PartyContext &ctx = PartyContext::instance();
         ctx.resetForNewGame();
-        ctx.inventory() = Inventory(1);
-        const ItemDefinition *item = ctx.gearCatalog().findItem(1);
-        require(item != nullptr && ctx.inventory().add(*item, 1), "could not fill reward inventory");
-        require(!ctx.receiveReward("starter_sword"), "full inventory accepted reward");
-        require(ctx.questLog().pendingRewards().size() == 1, "full inventory lost the reward");
+        ctx.inventory() = Inventory(2);
+        const ItemDefinition *sword = ctx.gearCatalog().findItem(1);
+        const ItemDefinition *shield = ctx.gearCatalog().findItem(2);
+        require(sword && shield && ctx.inventory().add(*sword, 1),
+                "could not prepare reward inventory");
+        require(ctx.receiveReward("starter_shield"),
+                "known loot was not accepted into the offer queue");
+        require(ctx.questLog().pendingRewards() == std::vector<std::string>{"starter_shield"} &&
+                    ctx.inventory().quantity(shield->id) == 0,
+                "loot was not kept in the offer queue");
         const auto saved = ctx.questLog().toJson();
         QuestLog restored;
         require(restored.fromJson(saved) && restored.pendingRewards().size() == 1,
@@ -478,25 +554,100 @@ namespace
         malformed["pendingRewards"] = nlohmann::json::array({1});
         require(!restored.fromJson(malformed), "malformed pending reward was accepted");
         require(restored.pendingRewards().size() == 1, "invalid pending reward replaced prior state");
-        require(ctx.inventory().remove(item->id, 1), "could not free reward space");
-        require(ctx.claimPendingRewards() == 1 && ctx.inventory().quantity(item->id) == 1,
-                "pending reward was not delivered");
-        require(ctx.claimPendingRewards() == 0 && ctx.questLog().pendingRewards().empty(),
-                "pending reward was delivered twice");
-        require(!ctx.receiveReward("missing_test_reward"), "missing reward unexpectedly delivered");
-        require(!ctx.receiveReward("starter_shield"), "full inventory accepted second reward");
-        require(ctx.inventory().remove(item->id, 1), "could not free space for queued reward");
-        require(ctx.claimPendingRewards() == 1 && ctx.inventory().quantity(2) == 1,
-                "known reward behind unknown reward was not delivered");
-        require(ctx.questLog().pendingRewards() == std::vector<std::string>{"missing_test_reward"},
-                "unknown reward was lost or known reward was duplicated");
-        require(!ctx.receiveReward(""), "empty reward unexpectedly delivered");
-        QuestLog invalidKeyRestored;
-        require(invalidKeyRestored.fromJson(ctx.questLog().toJson()) &&
-                    invalidKeyRestored.pendingRewards().size() == 2,
-                "unknown empty reward prevented campaign reload");
+        require(ctx.claimPendingRewards() == 0 && ctx.inventory().quantity(shield->id) == 0,
+                "automatic pending-reward processing claimed interactive loot");
         ctx.inventory() = Inventory();
         ctx.resetForNewGame();
+    }
+
+    void testInteractiveLootClaimTransactions()
+    {
+        PartyContext &ctx = PartyContext::instance();
+        ctx.resetForNewGame();
+        const ItemDefinition *sword = ctx.gearCatalog().findItem(1);
+        const ItemDefinition *shield = ctx.gearCatalog().findItem(2);
+        require(sword && shield, "loot test gear was unavailable");
+
+        ctx.inventory() = Inventory(1);
+        require(ctx.inventory().add(*sword, 1), "could not fill loot test inventory");
+        for (const RosterUnit &unit : ctx.roster().units())
+        {
+            RosterUnit *mutableUnit = ctx.roster().findById(unit.instanceId);
+            require(mutableUnit != nullptr, "could not find loot test party member");
+            mutableUnit->equippedGear.slots.fill(std::nullopt);
+            mutableUnit->equippedGear.accessories.fill(std::nullopt);
+        }
+        require(ctx.receiveReward("starter_shield"), "known loot was not queued");
+        require(!ctx.claimPendingLoot(0), "loot was claimed without inventory space");
+        require(ctx.claimPendingLoot(0, sword->id) &&
+                    ctx.inventory().quantity(sword->id) == 0 &&
+                    ctx.inventory().quantity(shield->id) == 1 &&
+                    ctx.questLog().pendingRewards().empty(),
+                "inventory replacement did not atomically claim the offered loot");
+
+        ctx.inventory() = Inventory(1);
+        require(ctx.inventory().add(*shield, 1), "could not set equipped loot item");
+        const int equippedUnitId = ctx.roster().units().front().instanceId;
+        RosterUnit *equippedUnit = ctx.roster().findById(equippedUnitId);
+        require(equippedUnit != nullptr, "could not find equipped loot test unit");
+        equippedUnit->equippedGear.slots[0] = shield->id;
+        require(ctx.receiveReward("starter_sword"), "second loot offer was not queued");
+        require(!ctx.claimPendingLoot(0, shield->id) &&
+                    ctx.inventory().quantity(shield->id) == 1 &&
+                    ctx.questLog().pendingRewards().size() == 1,
+                "equipped gear was removed to claim loot");
+        require(ctx.discardPendingLoot(0) && ctx.questLog().pendingRewards().empty(),
+                "offered loot could not be discarded");
+
+        require(!ctx.receiveReward("missing_test_reward") &&
+                    !ctx.claimPendingLoot(0) && ctx.discardPendingLoot(0),
+                "unavailable loot could not be discarded without changing inventory");
+        ctx.resetForNewGame();
+    }
+
+    void testLootWindowAllowsReplacingAnUnequippedDuplicate()
+    {
+        GearCatalog catalog;
+        ItemDefinition spare{.id = 1, .key = "spare_sword", .displayName = "Spare Sword",
+                             .stackable = false, .maxStackSize = 1};
+        ItemDefinition offered{.id = 2, .key = "offered_shield", .displayName = "Offered Shield",
+                               .stackable = false, .maxStackSize = 1};
+        require(catalog.add(std::make_unique<Sword>(spare)) &&
+                    catalog.add(std::make_unique<Shield>(offered)),
+                "could not create loot-window test gear");
+
+        Inventory inventory(2);
+        require(inventory.add(*catalog.findItem(spare.id), 1) &&
+                    inventory.add(*catalog.findItem(spare.id), 1),
+                "could not create duplicate non-stackable inventory items");
+        const std::vector<std::string> pending{"offered_shield"};
+        LootClaimWindow window(WindowId::LootClaim, pending, inventory, catalog,
+                               [itemId = spare.id](ItemId queried)
+                               { return queried == itemId ? 1u : 0u; });
+        std::vector<UIEvent> events;
+        window.setEventEmitter([&events](const UIEvent &event)
+                               { events.push_back(event); });
+
+        require(SDL_Init(SDL_INIT_EVENTS), "could not initialize SDL events for loot-window test");
+        SDL_FlushEvents(SDL_EVENT_FIRST, SDL_EVENT_LAST);
+        Input &input = Input::instance();
+        const auto sendEnter = [&input](Uint32 eventType)
+        {
+            SDL_Event event{};
+            event.type = eventType;
+            event.key.scancode = SDL_SCANCODE_RETURN;
+            return SDL_PushEvent(&event) && input.pollEvents();
+        };
+        require(sendEnter(SDL_EVENT_KEY_DOWN), "could not select loot replacement");
+        window.handleInput(input);
+        require(sendEnter(SDL_EVENT_KEY_UP), "could not release loot-window input");
+        require(sendEnter(SDL_EVENT_KEY_DOWN), "could not confirm loot replacement");
+        window.handleInput(input);
+        SDL_Quit();
+
+        require(events.size() == 1 && events.front().actionId == ActionId::ReplaceLoot &&
+                    events.front().index == 0,
+                "loot window hid the unequipped duplicate from replacement selection");
     }
 
     void testDeferredGoldRoundTrip()
@@ -801,13 +952,14 @@ namespace
                     ctx.questLog().isNodeUnlocked(8) && ctx.gold() == beforeGold + 90 &&
                     ctx.completeQuestsForNode(5, false).empty(),
                 "completed reach quest did not survive reload exactly once");
-        require(ctx.inventory().remove(1, 1) && ctx.claimPendingRewards() == 1 &&
-                    ctx.inventory().quantity(1) == 1, "first pending reward was not delivered");
-        require(ctx.inventory().remove(1, 1) && ctx.claimPendingRewards() == 1 &&
-                    ctx.inventory().quantity(2) == 1, "second pending reward was not delivered");
+        require(ctx.inventory().remove(1, 1) && ctx.claimPendingLoot(0) &&
+                    ctx.inventory().quantity(1) == 1, "first pending loot was not claimed");
+        require(ctx.inventory().remove(1, 1) && ctx.claimPendingLoot(0) &&
+                    ctx.inventory().quantity(2) == 1, "second pending loot was not claimed");
         require(ctx.questLog().pendingRewards() == std::vector<std::string>{"unknown_item"} &&
-                    ctx.claimPendingRewards() == 0,
-                "unknown reward was lost or duplicated");
+                    !ctx.claimPendingLoot(0) && ctx.discardPendingLoot(0) &&
+                    ctx.questLog().pendingRewards().empty(),
+                "unknown reward was claimed or could not be discarded");
         ctx.resetForNewGame();
         const int queuedId = ctx.party().memberIds().front();
         RosterUnit *queued = ctx.roster().findById(queuedId);
@@ -1005,7 +1157,7 @@ namespace
         const float fifth = camera.getOffset().x;
         require(fifth - fourth < fourth - third,
                 "target pan did not decelerate as it approached");
-        controller.update(0.05f, camera, view, ctx);
+        controller.update(0.1f, camera, view, ctx);
         require(std::abs(camera.getOffset().x - (192.f - view.x * 0.5f)) < 1.f,
                 "target pan did not settle promptly");
 
@@ -1017,7 +1169,7 @@ namespace
         controller.update(0.f, camera, view, ctx);
         require(std::abs(camera.getOffset().x - beforeRedirect.x) < 0.01f,
                 "changing targets snapped the camera");
-        for (int i = 0; i < 6; ++i)
+        for (int i = 0; i < 24; ++i)
             controller.update(0.05f, camera, view, ctx);
         require(std::abs(camera.getOffset().x - (-192.f - view.x * 0.5f)) < 1.f,
                 "redirected target pan did not reach the new target");
@@ -1033,8 +1185,6 @@ namespace
         camera.setViewportSize(view);
         camera.setMapBoundsMargin(Vec2f{48.f, 112.f});
         camera.clampToBounds(Camera::SmallMapFit::Frame);
-        const Vec2f initial = camera.getOffset();
-
         BattleCameraController controller;
         BattleCameraController::Context ctx;
         ctx.tileSize = Vec2f{64.f, 32.f};
@@ -1042,19 +1192,25 @@ namespace
         ctx.centerOnIso = Vec2f{0.f, 128.f};
         for (int i = 0; i < 120; ++i)
             controller.update(1.f / 60.f, camera, view, ctx);
-        require(std::abs(camera.getOffset().x - initial.x) < 0.01f &&
-                    std::abs(camera.getOffset().y - initial.y) < 0.01f,
-                "fitting map moved while focusing a target");
+        require(std::abs(camera.getOffset().x - (ctx.centerOnIso->x - view.x * 0.5f)) < 1.f &&
+                    std::abs(camera.getOffset().y - (ctx.centerOnIso->y - view.y * 0.5f)) < 1.f,
+                "target focus did not center on a fitting map");
         require(controller.isCenteredOn(camera, view, *ctx.centerOnIso),
                 "fitting map cannot finish target playback");
 
         ctx.centerOnIso.reset();
+        const Vec2f focused = camera.getOffset();
+        controller.releaseFocusToCursor();
+        controller.update(1.f / 60.f, camera, view, ctx);
+        require(camera.getOffset() == focused,
+                "canceling focus restored an old view instead of the current dead zone");
         ctx.followMovement = true;
         ctx.followTile = Vec2f{4.f, 4.f};
         controller.update(1.f / 60.f, camera, view, ctx);
-        require(std::abs(camera.getOffset().x - initial.x) < 0.01f &&
-                    std::abs(camera.getOffset().y - initial.y) < 0.01f,
-                "fitting map moved while following a unit");
+        const Vec2f screen = camera.tileToScreen(ctx.followTile);
+        require(std::abs(screen.x - view.x * 0.5f) < 1.f &&
+                    std::abs(screen.y - view.y * 0.5f) < 1.f,
+                "movement was not centered on a fitting map");
     }
 
     void testCameraWithOneFittingAxis()
@@ -1078,8 +1234,8 @@ namespace
             controller.update(1.f / 60.f, camera, view, ctx);
         require(std::abs(camera.getOffset().x - initial.x) > 10.f,
                 "overflowing axis did not focus");
-        require(std::abs(camera.getOffset().y - initial.y) < 0.01f,
-                "fitting axis moved during target focus");
+        require(std::abs(camera.getOffset().y - (ctx.centerOnIso->y - view.y * 0.5f)) < 1.f,
+                "fitting axis did not center during target focus");
         require(controller.isCenteredOn(camera, view, *ctx.centerOnIso),
                 "fitting axis blocked target playback");
     }
@@ -1094,21 +1250,20 @@ namespace
         camera.clampToBounds(Camera::SmallMapFit::Frame);
         camera.setViewportSize(Vec2f{640.f, 360.f});
         const Vec2f start = camera.getOffset();
-        Camera framed = camera;
-        framed.clampToBounds(Camera::SmallMapFit::Frame);
         BattleCameraController controller;
         BattleCameraController::Context ctx;
         ctx.tileSize = Vec2f{64.f, 32.f};
         ctx.cursorTile = Vec2i{2, 2};
         controller.startTurnFocus(ctx.cursorTile, 0, false);
         controller.update(1.f / 60.f, camera, camera.getViewportSize(), ctx);
-        require(camera.getOffset().x < start.x &&
-                    camera.getOffset().x > framed.getOffset().x,
-                "turn focus snapped instead of easing onto a newly fitting axis");
+        require(camera.getOffset().x != start.x,
+                "turn focus did not move on a newly fitting axis");
         for (int i = 0; i < 180; ++i)
             controller.update(1.f / 60.f, camera, camera.getViewportSize(), ctx);
-        require(std::abs(camera.getOffset().x - framed.getOffset().x) < 0.01f,
-                "turn focus failed to frame the newly fitting map");
+        const Vec2f screen = camera.tileToScreen(ctx.cursorTile);
+        require(std::abs(screen.x - 320.f) < 1.f &&
+                    std::abs(screen.y - 180.f) < 1.f,
+                "turn focus failed to center the actor on a fitting map");
     }
 
     void testBattleIntroTimingAndCamera()
@@ -1151,6 +1306,19 @@ namespace
         controller.update(1.f / 60.f, camera, view, ctx);
         require(camera.getOffset() == settled,
                 "first turn changed the settled battle intro framing");
+
+        Camera smallCamera;
+        smallCamera.setTileSize(64, 32);
+        smallCamera.setMapSize(5, 5);
+        smallCamera.setViewportSize(view);
+        smallCamera.clampToBounds(Camera::SmallMapFit::Frame);
+        BattleCameraController smallIntro;
+        smallIntro.startBattleIntro(smallCamera, view, Vec2f{64.f, 32.f}, Vec2i{0, 0}, 0);
+        smallIntro.updateBattleIntro(1.21f, smallCamera);
+        const Vec2f corner = smallCamera.tileToScreen(Vec2i{0, 0});
+        require(std::abs(corner.x - view.x * 0.5f) < 0.01f &&
+                    std::abs(corner.y - view.y * 0.5f) < 0.01f,
+                "battle intro did not center a first actor at a small-map corner");
     }
 
     void testBattleIntroViewportChange()
@@ -1338,11 +1506,10 @@ namespace
         ctx.followTile = Vec2f{0.f, 0.f};
         for (int i = 0; i < 180; ++i)
             controller.update(1.f / 60.f, camera, view, ctx);
-        Camera clamped = camera;
-        clamped.clampToBounds();
-        require(std::abs(clamped.getOffset().x - camera.getOffset().x) < 0.01f &&
-                    std::abs(clamped.getOffset().y - camera.getOffset().y) < 0.01f,
-                "movement follow escaped map bounds");
+        const Vec2f edge = camera.tileToScreen(ctx.followTile);
+        require(std::abs(edge.x - view.x * 0.5f) < 1.f &&
+                    std::abs(edge.y - view.y * 0.5f) < 1.f,
+                "movement follow did not center at the map edge");
     }
 
     void testAllEnemyTargets()
@@ -1399,7 +1566,7 @@ namespace
         require(all.targetAllUnits && !all.targetAllEnemies, "all-units skill was not loaded");
         pending.begin(&caster, Vec2i{0, 0}, nullptr, &all, RangeRule{}, grid, map,
                       {&caster, &ally, &enemy, &dead, &enemy2, nullptr});
-        require(pending.targets().size() == 4 && pending.targets().front() == &caster &&
+        require(pending.targets().size() == 4 && pending.targets().front() == &enemy &&
                     pending.tiles().count(enemy2.getPosition()) == 1,
                 "all-units targeting missed caster, allies or distant elevated enemies");
 
@@ -1410,14 +1577,21 @@ namespace
         pending.begin(&caster, Vec2i{1, 0}, nullptr, &areaSkill, areaRule, grid, map,
                       {&enemy, &ally});
         require(pending.targets().size() == 2, "area skill missed nearby units");
+        require(pending.focusedTarget() == &ally, "unit on area aim tile was not first");
         pending.cycleFocus(1);
         const auto areaCenter = pending.focusedTargetCenter(map, 64, 32);
-        require(areaCenter && std::abs(areaCenter->x - 32.f) < 0.01f &&
-                    std::abs(areaCenter->y - 16.f) < 0.01f,
+        require(areaCenter && std::abs(areaCenter->x - 64.f) < 0.01f &&
+                    std::abs(areaCenter->y - 32.f) < 0.01f,
                 "area skill camera did not follow selected target");
+        pending.cycleFocus(1);
+        require(pending.focusedTarget() == &ally, "area target cycle did not wrap");
+        pending.begin(&caster, Vec2i{1, 1}, nullptr, &areaSkill, areaRule, grid, map,
+                      {&ally, &enemy});
+        require(pending.focusedTarget() == &enemy, "empty area aim did not prioritize an enemy");
     }
 
-    void testEnemySelectsLegalAuthoredOffensiveSkill()
+
+    void testEnemyPlansBasicAttacksOnly()
     {
         Grid grid(5, 5);
         TileMapData mapData;
@@ -1427,7 +1601,8 @@ namespace
         mapData.tileHeight = 32;
         mapData.layers.emplace_back();
         BattleMap map;
-        require(map.buildFrom(mapData), "enemy skill map failed to build");
+        require(map.buildFrom(mapData), "enemy basic-attack map failed to build");
+
         UnitData enemyData;
         enemyData.team = 1;
         enemyData.maxMp = 8;
@@ -1436,147 +1611,63 @@ namespace
         UnitData targetData;
         targetData.team = 0;
         Unit target(targetData, RaceData{}, GenderData{}, Vec2i{2, 0});
-        const auto basic = SkillData::makeBasicAttack();
-        SkillData jolt = SkillLoader::load("assets/skills/thunder_jolt.json");
-        std::unordered_map<std::string, SkillData> skills{{jolt.id, jolt}};
+        const SkillData basic = SkillData::makeBasicAttack();
         std::vector<Unit *> units{&enemy, &target};
-        const SkillData *selected = EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, skills, basic);
-        require(selected && selected->id == "thunder_jolt", "enemy did not choose legal ranged skill");
-        require(EnemyAI::chooseOffensiveSkill(enemy, nullptr, grid, map, units, skills, basic) == nullptr,
-                "enemy selected a skill without a target");
-        const auto plan = EnemyAI::planTurn(enemy, grid, map, units, &skills, &basic);
-        require(plan.target == &target && !plan.wantsToMove,
-                "enemy moved needlessly despite having a useful ranged skill");
-        const auto defaultPlan = EnemyAI::planTurn(enemy, grid, map, units, &skills, nullptr);
-        require(defaultPlan.target == &target && !defaultPlan.wantsToMove,
-                "enemy ignored a useful ranged skill when using the default basic attack");
-        SkillData alpha = jolt;
-        SkillData omega = jolt;
-        alpha.id = "alpha_jolt";
-        omega.id = "omega_jolt";
-        const std::unordered_map<std::string, SkillData> tiedSkills{{omega.id, omega}, {alpha.id, alpha}};
-        UnitData tiedData = enemyData;
-        tiedData.skillIds = {omega.id, alpha.id};
-        Unit tiedEnemy(tiedData, RaceData{}, GenderData{}, Vec2i{0, 0});
-        std::vector<Unit *> tiedUnits{&tiedEnemy, &target};
-        const auto tiedPlan = EnemyAI::planTurn(tiedEnemy, grid, map, tiedUnits, &tiedSkills, &basic);
-        tiedData.skillIds = {alpha.id, omega.id};
-        Unit reorderedEnemy(tiedData, RaceData{}, GenderData{}, Vec2i{0, 0});
-        tiedUnits[0] = &reorderedEnemy;
-        const auto reorderedPlan = EnemyAI::planTurn(reorderedEnemy, grid, map, tiedUnits, &tiedSkills, &basic);
-        require(tiedPlan.skillId == alpha.id && reorderedPlan.skillId == alpha.id &&
-                    tiedPlan.target == &target && reorderedPlan.target == &target &&
-                    tiedPlan.destination == reorderedPlan.destination,
-                "equivalent enemy skill plan depended on authored skill order");
-        Unit defeated(enemyData, RaceData{}, GenderData{}, Vec2i{0, 0});
-        defeated.kill();
-        std::vector<Unit *> defeatedUnits{&defeated, &target};
-        const auto defeatedPlan = EnemyAI::planTurn(defeated, grid, map, defeatedUnits, &skills, &basic);
-        require(!defeatedPlan.target && !defeatedPlan.wantsToMove,
-                "dead enemy planned an action");
-        UnitData strongData = enemyData;
-        strongData.attack = 50;
-        Unit strongEnemy(strongData, RaceData{}, GenderData{}, Vec2i{0, 0});
-        Unit nearby(targetData, RaceData{}, GenderData{}, Vec2i{1, 0});
-        Unit distant(targetData, RaceData{}, GenderData{}, Vec2i{3, 0});
-        SkillData weakJolt = jolt;
-        weakJolt.basePower = 1;
-        std::unordered_map<std::string, SkillData> weakSkills{{weakJolt.id, weakJolt}};
-        std::vector<Unit *> mixedTargets{&strongEnemy, &nearby, &distant};
-        const auto basicPreferred = EnemyAI::planTurn(strongEnemy, grid, map, mixedTargets, &weakSkills, &basic);
-        require(basicPreferred.target == &nearby && !basicPreferred.wantsToMove,
-                "enemy preferred weak ranged skill over stronger immediate basic attack");
-        enemy.setCurrentMp(0);
-        require(EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, skills, basic) == nullptr,
-                "enemy selected unaffordable skill");
-        enemy.setCurrentMp(8);
-        target.setPosition(Vec2i{4, 0});
-        require(EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, skills, basic) == nullptr,
-                "enemy selected out-of-range skill");
-        target.setPosition(Vec2i{2, 0});
-        target.kill();
-        require(EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, skills, basic) == nullptr,
-                "enemy selected skill for a dead target");
-        Unit ally(enemyData, RaceData{}, GenderData{}, Vec2i{2, 0});
-        require(EnemyAI::chooseOffensiveSkill(enemy, &ally, grid, map, units, skills, basic) == nullptr,
-                "enemy selected offensive skill against an ally");
-        Unit anotherTarget(targetData, RaceData{}, GenderData{}, Vec2i{2, 0});
-        require(EnemyAI::chooseOffensiveSkill(enemy, &anotherTarget, grid, map, units, skills, basic) == nullptr,
-                "enemy selected a target not present in the battle");
-        anotherTarget.setPosition(Vec2i{1, 0});
-        require(!EnemyAI::resolveAttack(enemy, &anotherTarget, grid, map, units, basic).attacked,
-                "enemy attacked a target not present in the battle");
-        anotherTarget.setPosition(Vec2i{2, 0});
-        units.push_back(&anotherTarget);
-        enemy.setCurrentMp(jolt.mpCost);
-        require(EnemyAI::chooseOffensiveSkill(enemy, &anotherTarget, grid, map, units, skills, basic) != nullptr,
-                "enemy could not use skill with exactly enough MP");
-        enemy.setMajorAction(MajorAction::Attack);
-        require(EnemyAI::chooseOffensiveSkill(enemy, &anotherTarget, grid, map, units, skills, basic) == nullptr,
-                "enemy selected skill after using its action");
 
-        enemyData.skillIds = {"debug_oneshot"};
-        Unit koEnemy(enemyData, RaceData{}, GenderData{}, Vec2i{0, 0});
-        SkillData ko = SkillLoader::load("assets/skills/debug_oneshot.json");
-        skills.emplace(ko.id, ko);
-        std::vector<Unit *> koUnits{&koEnemy, &anotherTarget};
-        selected = EnemyAI::chooseOffensiveSkill(koEnemy, &anotherTarget, grid, map, koUnits, skills, basic);
-        require(selected && selected->id == "debug_oneshot",
-                "enemy failed to select a legal KO-only skill");
+        const auto plan = EnemyAI::planTurn(enemy, grid, map, units, &basic);
+        require(plan.target == &target &&
+                    plan.action == EnemyAI::EnemyTurnPlan::Action::BasicAttack &&
+                    plan.wantsToMove && plan.destination == Vec2i{1, 0},
+                "enemy planned a skill instead of moving into basic-attack range");
 
-        enemyData.skillIds = {"sunder"};
-        Unit debuffer(enemyData, RaceData{}, GenderData{}, Vec2i{0, 0});
-        Unit debuffTarget(targetData, RaceData{}, GenderData{}, Vec2i{2, 0});
-        SkillData sunder = SkillLoader::load("assets/skills/sunder.json");
-        skills.emplace(sunder.id, sunder);
-        std::vector<Unit *> debuffUnits{&debuffer, &debuffTarget};
-        selected = EnemyAI::chooseOffensiveSkill(debuffer, &debuffTarget, grid, map, debuffUnits, skills, basic);
-        require(selected && selected->id == "sunder",
-                "enemy failed to select a useful pure debuff");
-        debuffTarget.applyStatus(StatusType::ArmorDown, 3, 0);
-        require(!EnemyAI::chooseOffensiveSkill(debuffer, &debuffTarget, grid, map, debuffUnits, skills, basic),
-                "enemy selected a pure debuff that cannot improve the target's status");
-        debuffTarget.removeStatus(StatusType::ArmorDown);
-        debuffer.setCurrentMp(0);
-        require(!EnemyAI::chooseOffensiveSkill(debuffer, &debuffTarget, grid, map, debuffUnits, skills, basic),
-                "enemy selected an unaffordable debuff");
-        debuffer.setCurrentMp(8);
-        sunder.targetAllEnemies = true;
-        skills[sunder.id] = sunder;
-        debuffTarget.setPosition(Vec2i{4, 4});
-        selected = EnemyAI::chooseOffensiveSkill(debuffer, &debuffTarget, grid, map, debuffUnits, skills, basic);
-        require(selected && selected->id == "sunder",
-                "enemy did not use a useful global debuff");
-        debuffTarget.applyStatus(StatusType::ArmorDown, 3, 0);
-        require(!EnemyAI::chooseOffensiveSkill(debuffer, &debuffTarget, grid, map, debuffUnits, skills, basic),
-                "enemy selected a no-op global debuff");
-        debuffTarget.removeStatus(StatusType::ArmorDown);
-        debuffTarget.setPosition(Vec2i{2, 0});
-        sunder.targetAllEnemies = false;
-        sunder.area = 1;
-        skills[sunder.id] = sunder;
-        Unit debuffAlly(enemyData, RaceData{}, GenderData{}, Vec2i{2, 1});
-        debuffUnits.push_back(&debuffAlly);
-        require(!EnemyAI::chooseOffensiveSkill(debuffer, &debuffTarget, grid, map, debuffUnits, skills, basic),
-                "enemy selected an area debuff with equal friendly-fire cost");
-        debuffer.exhaustMovement();
-        const auto areaPlan = EnemyAI::planTurn(debuffer, grid, map, debuffUnits, &skills, &basic);
-        require(areaPlan.castCenter && *areaPlan.castCenter != debuffTarget.getPosition() &&
-                    *areaPlan.castCenter != debuffAlly.getPosition(),
-                "enemy failed to find a safe area debuff center");
+        target.setPosition(Vec2i{1, 0});
+        const auto inRangePlan = EnemyAI::planTurn(enemy, grid, map, units, &basic);
+        require(inRangePlan.target == &target && !inRangePlan.wantsToMove &&
+                    inRangePlan.action == EnemyAI::EnemyTurnPlan::Action::BasicAttack,
+                "enemy moved despite being able to make a basic attack");
+    }
 
-        sunder.area = 0;
-        sunder.effectTypes.push_back(SkillEffectType::Heal);
-        sunder.basePower = 5;
-        skills[sunder.id] = sunder;
-        debuffTarget.setCurrentHp(1);
-        require(!EnemyAI::chooseOffensiveSkill(debuffer, &debuffTarget, grid, map, debuffUnits, skills, basic),
-                "enemy ignored healing an opposing target");
-        sunder.healRecipient = HealRecipient::Caster;
-        skills[sunder.id] = sunder;
-        debuffer.setCurrentHp(1);
-        require(EnemyAI::chooseOffensiveSkill(debuffer, &debuffTarget, grid, map, debuffUnits, skills, basic),
-                "enemy ignored useful caster healing");
+    void testEnemyTurnCostReflectsActionsAndActualMovement()
+    {
+        Grid grid(5, 5);
+        TileMapData mapData;
+        mapData.width = 5;
+        mapData.height = 5;
+        mapData.tileWidth = 64;
+        mapData.tileHeight = 32;
+        mapData.layers.emplace_back();
+        BattleMap map;
+        require(map.buildFrom(mapData), "enemy turn-cost map failed to build");
+        const SkillData basic = SkillData::makeBasicAttack();
+
+        UnitData enemyData;
+        enemyData.team = 1;
+        enemyData.moveRange = 2;
+        enemyData.speed = 100;
+        Unit stationaryEnemy(enemyData, RaceData{}, GenderData{}, Vec2i{0, 0});
+        UnitData targetData;
+        targetData.team = 0;
+        Unit nearbyTarget(targetData, RaceData{}, GenderData{}, Vec2i{1, 0});
+        std::vector<Unit *> stationaryUnits{&stationaryEnemy, &nearbyTarget};
+        EnemyAI::takeTurn(stationaryEnemy, grid, map, stationaryUnits, basic);
+        require(stationaryEnemy.hasActed() && !stationaryEnemy.hasMoved() &&
+                    std::abs(TurnQueue::turnCostFor(stationaryEnemy) - 0.75f) < 0.001f,
+                "stationary enemy attack paid movement cost");
+
+        Unit waitingEnemy(enemyData, RaceData{}, GenderData{}, Vec2i{0, 1});
+        std::vector<Unit *> waitingUnits{&waitingEnemy};
+        EnemyAI::takeTurn(waitingEnemy, grid, map, waitingUnits, basic);
+        require(!waitingEnemy.hasActed() && !waitingEnemy.hasMoved() &&
+                    std::abs(TurnQueue::turnCostFor(waitingEnemy) - 0.4f) < 0.001f,
+                "enemy wait paid movement cost");
+
+        Unit movingEnemy(enemyData, RaceData{}, GenderData{}, Vec2i{0, 3});
+        Unit distantTarget(targetData, RaceData{}, GenderData{}, Vec2i{4, 3});
+        std::vector<Unit *> movingUnits{&movingEnemy, &distantTarget};
+        EnemyAI::takeTurn(movingEnemy, grid, map, movingUnits, basic);
+        require(movingEnemy.hasMoved() && !movingEnemy.hasActed() &&
+                    std::abs(TurnQueue::turnCostFor(movingEnemy) - 0.5f) < 0.001f,
+                "enemy movement without an attack did not use move cost");
     }
 
     void testEnemyTargetTieDoesNotDependOnUnitOrder()
@@ -1593,461 +1684,12 @@ namespace
                 "enemy target changed when equivalent units were reordered");
     }
 
-    void testEnemyChoosesReachableSkillTarget()
-    {
-        Grid grid(5, 5);
-        TileMapData mapData;
-        mapData.width = 5;
-        mapData.height = 5;
-        mapData.tileWidth = 64;
-        mapData.tileHeight = 32;
-        mapData.layers.emplace_back();
-        BattleMap map;
-        require(map.buildFrom(mapData), "enemy target map failed to build");
-        map.at(1, 0).height = 3;
-        UnitData enemyData{};
-        enemyData.team = 1;
-        enemyData.skillIds = {"thunder_jolt"};
-        Unit enemy(enemyData, RaceData{}, GenderData{}, Vec2i{0, 0});
-        UnitData playerData{};
-        Unit blocked(playerData, RaceData{}, GenderData{}, Vec2i{1, 0});
-        Unit reachable(playerData, RaceData{}, GenderData{}, Vec2i{2, 0});
-        std::vector<Unit *> units{&enemy, &blocked, &reachable};
-        const SkillData jolt = SkillLoader::load("assets/skills/thunder_jolt.json");
-        const std::unordered_map<std::string, SkillData> skills{{jolt.id, jolt}};
-        const SkillData basic = SkillData::makeBasicAttack();
-        const auto plan = EnemyAI::planTurn(enemy, grid, map, units, &skills, &basic);
-        require(plan.target == &reachable && !plan.wantsToMove,
-                "enemy ignored a legal skill target to chase an unreachable target");
 
-        reachable.setPosition(Vec2i{0, 1});
-        blocked.setCurrentHp(1);
-        enemy.setMajorAction(MajorAction::None);
-        enemy.exhaustMovement();
-        const auto basicPlan = EnemyAI::planTurn(enemy, grid, map, units);
-        require(basicPlan.target == &reachable,
-                "enemy ignored a legal basic attack to target an unreachable enemy");
-        require(EnemyAI::resolveAttack(enemy, basicPlan.target, grid, map, units, basic).attacked,
-                "enemy failed to use the available basic attack");
-    }
 
-    void testEnemyDoesNotSpendMpOnEquivalentOverkill()
-    {
-        Grid grid(3, 3);
-        TileMapData mapData;
-        mapData.width = 3;
-        mapData.height = 3;
-        mapData.tileWidth = 64;
-        mapData.tileHeight = 32;
-        mapData.layers.emplace_back();
-        BattleMap map;
-        require(map.buildFrom(mapData), "enemy overkill map failed to build");
-        UnitData enemyData{};
-        enemyData.team = 1;
-        enemyData.skillIds = {"thunder_jolt"};
-        Unit enemy(enemyData, RaceData{}, GenderData{}, Vec2i{0, 0});
-        UnitData playerData{};
-        Unit target(playerData, RaceData{}, GenderData{}, Vec2i{1, 0});
-        target.setCurrentHp(1);
-        SkillData jolt = SkillLoader::load("assets/skills/thunder_jolt.json");
-        jolt.neverMiss = true;
-        SkillData basic = SkillData::makeBasicAttack();
-        basic.neverMiss = true;
-        const std::unordered_map<std::string, SkillData> skills{{jolt.id, jolt}};
-        std::vector<Unit *> units{&enemy, &target};
-        require(EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, skills, basic) == nullptr,
-                "enemy spent MP for overkill when basic attack has equal expected outcome");
-        target.setCurrentHp(target.getMaxHp());
-        SkillData statusAttack = basic;
-        statusAttack.id = jolt.id;
-        statusAttack.isBasicAttack = false;
-        statusAttack.statuses = {{.type = StatusType::Stun, .turns = 2, .chance = 100}};
-        const std::unordered_map<std::string, SkillData> riderSkills{{statusAttack.id, statusAttack}};
-        require(EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, riderSkills, basic),
-                "enemy ignored a useful status rider on otherwise equivalent damage");
-        target.applyStatus(StatusType::Stun, 2, 0);
-        require(!EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, riderSkills, basic),
-                "enemy spent an action for an ineffective status rider");
-        statusAttack.statuses = {{.type = StatusType::Sleep, .turns = 2, .chance = 100}};
-        const std::unordered_map<std::string, SkillData> sleepSkills{{statusAttack.id, statusAttack}};
-        target.applyStatus(StatusType::Sleep, 2, 0);
-        require(EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, sleepSkills, basic),
-                "enemy ignored sleep reapplied after a damaging hit wakes the target");
-    }
 
-    void testEnemyMovesOnlyFarEnoughToCast()
-    {
-        Grid grid(5, 5);
-        TileMapData mapData;
-        mapData.width = 5;
-        mapData.height = 5;
-        mapData.tileWidth = 64;
-        mapData.tileHeight = 32;
-        mapData.layers.emplace_back();
-        BattleMap map;
-        require(map.buildFrom(mapData), "enemy move-and-cast map failed to build");
-        UnitData enemyData{};
-        enemyData.team = 2;
-        enemyData.moveRange = 2;
-        enemyData.skillIds = {"thunder_jolt"};
-        Unit enemy(enemyData, RaceData{}, GenderData{}, Vec2i{0, 0});
-        Unit target(UnitData{}, RaceData{}, GenderData{}, Vec2i{4, 0});
-        std::vector<Unit *> units{&enemy, &target};
-        const SkillData jolt = SkillLoader::load("assets/skills/thunder_jolt.json");
-        const std::unordered_map<std::string, SkillData> skills{{jolt.id, jolt}};
-        const SkillData basic = SkillData::makeBasicAttack();
-        const auto plan = EnemyAI::planTurn(enemy, grid, map, units, &skills, &basic);
-        require(plan.target == &target && plan.wantsToMove && plan.destination == Vec2i{1, 0},
-                "enemy did not take the shortest move that enables its ranged skill");
-        require(enemy.getPosition() == Vec2i{0, 0} && enemy.getMoveRangeLeft() == 2 &&
-                    enemy.getCurrentMp() == enemy.getMaxMp(),
-                "enemy planning mutated the acting unit");
-    }
 
-    void testEnemyHealsInjuredAllyWhenNoAttackIsAvailable()
-    {
-        Grid grid(5, 5);
-        TileMapData mapData;
-        mapData.width = 5;
-        mapData.height = 5;
-        mapData.tileWidth = 64;
-        mapData.tileHeight = 32;
-        mapData.layers.emplace_back();
-        BattleMap map;
-        require(map.buildFrom(mapData), "enemy healing map failed to build");
-        UnitData healerData{};
-        healerData.team = 2;
-        healerData.maxMp = 8;
-        healerData.skillIds = {"heal"};
-        Unit healer(healerData, RaceData{}, GenderData{}, Vec2i{0, 0});
-        Unit ally(healerData, RaceData{}, GenderData{}, Vec2i{1, 0});
-        Unit opponent(UnitData{}, RaceData{}, GenderData{}, Vec2i{4, 4});
-        ally.setCurrentHp(1);
-        std::vector<Unit *> units{&healer, &ally, &opponent};
-        const SkillData heal = SkillLoader::load("assets/skills/heal.json");
-        const std::unordered_map<std::string, SkillData> skills{{heal.id, heal}};
-        const SkillData basic = SkillData::makeBasicAttack();
-        const auto plan = EnemyAI::planTurn(healer, grid, map, units, &skills, &basic);
-        require(plan.target == &ally && !plan.wantsToMove,
-                "enemy did not heal an injured ally when no attack was available");
-        opponent.setPosition(Vec2i{2, 0});
-        const auto urgentHeal = EnemyAI::planTurn(healer, grid, map, units, &skills, &basic);
-        require(urgentHeal.target == &ally && !urgentHeal.wantsToMove,
-                "enemy ignored a stronger heal for a weaker reachable basic attack");
-        opponent.setPosition(Vec2i{4, 4});
-        ally.setCurrentHp(ally.getMaxHp());
-        require(EnemyAI::planTurn(healer, grid, map, units, &skills, &basic).target == &opponent,
-                "enemy chose a no-op heal on a healthy ally");
-        ally.setCurrentHp(1);
-        healer.setCurrentMp(0);
-        require(EnemyAI::planTurn(healer, grid, map, units, &skills, &basic).target == &opponent,
-                "enemy chose an unaffordable heal");
-        healer.setCurrentMp(8);
-        ally.setPosition(Vec2i{3, 0});
-        SkillData shortHeal = heal;
-        shortHeal.range = 1;
-        const std::unordered_map<std::string, SkillData> shortSkills{{shortHeal.id, shortHeal}};
-        const auto movePlan = EnemyAI::planTurn(healer, grid, map, units, &shortSkills, &basic);
-        require(movePlan.target == &ally && movePlan.wantsToMove && movePlan.destination == Vec2i{2, 0},
-                "enemy did not move to heal an injured ally");
-        const auto defaultBasicMove = EnemyAI::planTurn(healer, grid, map, units, &shortSkills, nullptr);
-        require(defaultBasicMove.target == &ally && defaultBasicMove.wantsToMove,
-                "enemy did not move to heal when using the default basic attack");
-    }
 
-    void testEnemyBuffsAllyWhenNoAttackIsAvailable()
-    {
-        Grid grid(5, 5);
-        TileMapData mapData;
-        mapData.width = 5;
-        mapData.height = 5;
-        mapData.tileWidth = 64;
-        mapData.tileHeight = 32;
-        mapData.layers.emplace_back();
-        BattleMap map;
-        require(map.buildFrom(mapData), "enemy buff map failed to build");
-        UnitData healerData{};
-        healerData.team = 1;
-        healerData.maxMp = 8;
-        healerData.skillIds = {"valor"};
-        Unit buffer(healerData, RaceData{}, GenderData{}, Vec2i{0, 0});
-        Unit ally(healerData, RaceData{}, GenderData{}, Vec2i{1, 0});
-        UnitData enemyData{};
-        Unit opponent(enemyData, RaceData{}, GenderData{}, Vec2i{4, 4});
-        SkillData valor = SkillLoader::load("assets/skills/valor.json");
-        const std::unordered_map<std::string, SkillData> skills{{valor.id, valor}};
-        const SkillData basic = SkillData::makeBasicAttack();
-        std::vector<Unit *> units{&buffer, &ally, &opponent};
-        const auto plan = EnemyAI::planTurn(buffer, grid, map, units, &skills, &basic);
-        require(plan.target && plan.target->getTeam() == buffer.getTeam() && !plan.wantsToMove,
-                "enemy failed to use a useful allied buff");
-        buffer.applyStatus(StatusType::AttackUp, 3, 0);
-        ally.applyStatus(StatusType::AttackUp, 3, 0);
-        require(EnemyAI::planTurn(buffer, grid, map, units, &skills, &basic).target == &opponent,
-                "enemy selected an ineffective buff");
-        buffer.removeStatus(StatusType::AttackUp);
-        ally.removeStatus(StatusType::AttackUp);
-        buffer.setCurrentMp(0);
-        require(EnemyAI::planTurn(buffer, grid, map, units, &skills, &basic).target == &opponent,
-                "enemy selected an unaffordable buff");
-        buffer.setCurrentMp(8);
-        valor.targetAllUnits = true;
-        valor.range = 1;
-        const std::unordered_map<std::string, SkillData> globalSkills{{valor.id, valor}};
-        ally.setPosition(Vec2i{4, 0});
-        require(EnemyAI::chooseBuffSkill(buffer, &ally, grid, map, units, globalSkills),
-                "enemy failed to use a useful global buff beyond normal range");
-        const auto globalPlan = EnemyAI::planTurn(buffer, grid, map, units, &globalSkills, &basic);
-        require(globalPlan.target && globalPlan.target->getTeam() == buffer.getTeam() && !globalPlan.wantsToMove,
-                "enemy turn did not plan the useful global buff");
-        UnitData mixedData = healerData;
-        mixedData.skillIds = {"heal", "valor"};
-        Unit mixedBuffer(mixedData, RaceData{}, GenderData{}, Vec2i{0, 0});
-        mixedBuffer.setCurrentHp(mixedBuffer.getMaxHp() - 1);
-        Unit slightlyInjured(healerData, RaceData{}, GenderData{}, Vec2i{1, 0});
-        Unit secondAlly(healerData, RaceData{}, GenderData{}, Vec2i{0, 1});
-        slightlyInjured.setCurrentHp(slightlyInjured.getMaxHp() - 1);
-        std::vector<Unit *> mixedUnits{&mixedBuffer, &slightlyInjured, &secondAlly, &opponent};
-        const SkillData smallHeal = SkillLoader::load("assets/skills/heal.json");
-        const std::unordered_map<std::string, SkillData> mixedSkills{{valor.id, valor}, {smallHeal.id, smallHeal}};
-        const auto mixedSupport = EnemyAI::planTurn(mixedBuffer, grid, map, mixedUnits, &mixedSkills, &basic);
-        require(mixedSupport.target == &mixedBuffer && !mixedSupport.wantsToMove &&
-                    mixedSupport.action == EnemyAI::EnemyTurnPlan::Action::Buff && mixedSupport.skillId == valor.id,
-                "enemy preferred a one-HP heal over a more useful global buff");
-        const SkillData *planned = EnemyAI::revalidatePlannedSkill(mixedSupport, mixedBuffer, grid, map,
-                                                                   mixedUnits, mixedSkills, basic);
-        require(planned && planned->id == valor.id,
-                "enemy execution did not preserve the planned buff over healing");
-        auto stalePlan = mixedSupport;
-        stalePlan.skillId = smallHeal.id;
-        require(!EnemyAI::revalidatePlannedSkill(stalePlan, mixedBuffer, grid, map, mixedUnits, mixedSkills, basic),
-                "enemy execution substituted a different skill for the planned one");
-        stalePlan = mixedSupport;
-        stalePlan.target = &slightlyInjured;
-        const std::vector<Unit *> remainingUnits{&mixedBuffer, &secondAlly, &opponent};
-        require(!EnemyAI::revalidatePlannedSkill(stalePlan, mixedBuffer, grid, map, remainingUnits, mixedSkills, basic),
-                "enemy execution accepted a removed target");
-        mixedBuffer.setCurrentMp(0);
-        require(!EnemyAI::revalidatePlannedSkill(mixedSupport, mixedBuffer, grid, map,
-                                                 mixedUnits, mixedSkills, basic),
-                "enemy execution accepted a planned skill after MP became insufficient");
-        mixedBuffer.setCurrentMp(8);
-        mixedBuffer.kill();
-        require(!EnemyAI::revalidatePlannedSkill(mixedSupport, mixedBuffer, grid, map,
-                                                 mixedUnits, mixedSkills, basic),
-                "enemy execution accepted a planned skill after the actor died");
-        buffer.applyStatus(StatusType::AttackUp, 3, 0);
-        require(!EnemyAI::chooseBuffSkill(buffer, &ally, grid, map, units, globalSkills),
-                "enemy used a global buff with equal hostile benefit");
-        buffer.removeStatus(StatusType::AttackUp);
-        valor.targetAllUnits = false;
-        valor.area = 1;
-        valor.range = 4;
-        const std::unordered_map<std::string, SkillData> areaSkills{{valor.id, valor}};
-        ally.setPosition(Vec2i{2, 0});
-        opponent.setPosition(Vec2i{2, 1});
-        buffer.exhaustMovement();
-        const auto areaPlan = EnemyAI::planTurn(buffer, grid, map, units, &areaSkills, &basic);
-        require(areaPlan.target && areaPlan.castCenter && !areaPlan.wantsToMove,
-                "enemy failed to plan a useful area buff");
-        PendingAttackController pending;
-        pending.begin(&buffer, *areaPlan.castCenter, areaPlan.target, &valor,
-                      valor.toRangeRuleFor(buffer.getAtkRange(), buffer.getJump()), grid, map, units);
-        require(std::find(pending.targets().begin(), pending.targets().end(), &ally) != pending.targets().end() &&
-                    std::find(pending.targets().begin(), pending.targets().end(), &opponent) == pending.targets().end(),
-                "enemy area buff would benefit an opponent");
-        require(EnemyAI::chooseBuffSkill(buffer, areaPlan.target, grid, map, units, areaSkills, areaPlan.castCenter),
-                "planned area buff did not pass execution revalidation");
-        SkillData directValor = valor;
-        directValor.id = "direct_valor";
-        directValor.area = 0;
-        UnitData bothData = healerData;
-        bothData.skillIds = {"direct_valor", "valor"};
-        Unit versatileBuffer(bothData, RaceData{}, GenderData{}, Vec2i{0, 0});
-        units[0] = &versatileBuffer;
-        ally.setPosition(Vec2i{1, 0});
-        opponent.setPosition(Vec2i{4, 4});
-        const std::unordered_map<std::string, SkillData> bothSkills{{valor.id, valor}, {directValor.id, directValor}};
-        const auto mixedPlan = EnemyAI::planTurn(versatileBuffer, grid, map, units, &bothSkills, &basic);
-        require(mixedPlan.target && mixedPlan.castCenter,
-                "enemy preferred a single-target buff over a stronger area buff");
-        units[0] = &buffer;
-        ally.setPosition(Vec2i{2, 0});
-        opponent.setPosition(*areaPlan.castCenter);
-        require(!EnemyAI::chooseBuffSkill(buffer, areaPlan.target, grid, map, units, areaSkills, areaPlan.castCenter),
-                "enemy accepted an area buff centered on a newly arrived opponent");
-    }
 
-    void testEnemyUsesSafeAreaHealing()
-    {
-        Grid grid(5, 5);
-        TileMapData mapData;
-        mapData.width = 5;
-        mapData.height = 5;
-        mapData.tileWidth = 64;
-        mapData.tileHeight = 32;
-        mapData.layers.emplace_back();
-        BattleMap map;
-        require(map.buildFrom(mapData), "enemy area healing map failed to build");
-        UnitData healerData{};
-        healerData.team = 1;
-        healerData.maxMp = 8;
-        healerData.skillIds = {"heal"};
-        Unit healer(healerData, RaceData{}, GenderData{}, Vec2i{0, 0});
-        Unit ally(healerData, RaceData{}, GenderData{}, Vec2i{2, 0});
-        ally.setCurrentHp(1);
-        UnitData opponentData{};
-        Unit opponent(opponentData, RaceData{}, GenderData{}, Vec2i{3, 0});
-        opponent.setCurrentHp(1);
-        SkillData heal = SkillLoader::load("assets/skills/heal.json");
-        heal.area = 1;
-        heal.range = 4;
-        const std::unordered_map<std::string, SkillData> skills{{heal.id, heal}};
-        const SkillData basic = SkillData::makeBasicAttack();
-        std::vector<Unit *> units{&healer, &ally, &opponent};
-        healer.exhaustMovement();
-        const auto plan = EnemyAI::planTurn(healer, grid, map, units, &skills, &basic);
-        require(plan.target == &ally && plan.castCenter && !plan.wantsToMove,
-                "enemy failed to select safe area healing");
-        PendingAttackController pending;
-        pending.begin(&healer, *plan.castCenter, &ally, &heal,
-                      heal.toRangeRuleFor(healer.getAtkRange(), healer.getJump()), grid, map, units);
-        require(std::find(pending.targets().begin(), pending.targets().end(), &ally) != pending.targets().end() &&
-                    std::find(pending.targets().begin(), pending.targets().end(), &opponent) == pending.targets().end(),
-                "area healing center would heal the opponent");
-        Unit mobileHealer(healerData, RaceData{}, GenderData{}, Vec2i{0, 0});
-        units[0] = &mobileHealer;
-        const auto preferredHeal = EnemyAI::planTurn(mobileHealer, grid, map, units, &skills, &basic);
-        require(preferredHeal.target == &ally && preferredHeal.castCenter,
-                "enemy ignored a stronger area heal for a weaker reachable attack");
-        units[0] = &healer;
-
-        Unit secondAlly(healerData, RaceData{}, GenderData{}, Vec2i{1, 1});
-        secondAlly.setCurrentHp(1);
-        opponent.setPosition(Vec2i{4, 4});
-        units = {&healer, &ally, &secondAlly, &opponent};
-        const auto firstOrder = EnemyAI::planTurn(healer, grid, map, units, &skills, &basic);
-        std::swap(units[1], units[2]);
-        const auto secondOrder = EnemyAI::planTurn(healer, grid, map, units, &skills, &basic);
-        require(firstOrder.target == secondOrder.target && firstOrder.castCenter == secondOrder.castCenter,
-                "area healing plan changed when unit order changed");
-        ally.setPosition(Vec2i{1, 0});
-        secondAlly.setPosition(Vec2i{2, 1});
-        const auto bestArea = EnemyAI::planTurn(healer, grid, map, units, &skills, &basic);
-        require(bestArea.target && bestArea.castCenter, "enemy did not plan area healing");
-        PendingAttackController bestPending;
-        bestPending.begin(&healer, *bestArea.castCenter, bestArea.target, &heal,
-                          heal.toRangeRuleFor(healer.getAtkRange(), healer.getJump()), grid, map, units);
-        require(std::find(bestPending.targets().begin(), bestPending.targets().end(), &ally) != bestPending.targets().end() &&
-                    std::find(bestPending.targets().begin(), bestPending.targets().end(), &secondAlly) != bestPending.targets().end(),
-                "area healing ignored a center that heals both allies");
-        SkillData directHeal = heal;
-        directHeal.id = "direct_heal";
-        directHeal.area = 0;
-        UnitData bothData = healerData;
-        bothData.skillIds = {"direct_heal", "heal"};
-        Unit versatileHealer(bothData, RaceData{}, GenderData{}, Vec2i{0, 0});
-        units[0] = &versatileHealer;
-        const std::unordered_map<std::string, SkillData> bothSkills{{heal.id, heal}, {directHeal.id, directHeal}};
-        const auto mixedPlan = EnemyAI::planTurn(versatileHealer, grid, map, units, &bothSkills, &basic);
-        require(mixedPlan.target && mixedPlan.castCenter,
-                "enemy preferred single-target healing over a stronger area heal");
-
-        SkillData mixedHeal = heal;
-        mixedHeal.effectTypes.push_back(SkillEffectType::Buff);
-        mixedHeal.statKey = "defense";
-        mixedHeal.statAmount = 2;
-        mixedHeal.buffTurns = 2;
-        const std::unordered_map<std::string, SkillData> mixedSkills{{mixedHeal.id, mixedHeal}};
-        units[0] = &healer;
-        const auto mixedArea = EnemyAI::planTurn(healer, grid, map, units, &mixedSkills, &basic);
-        require(mixedArea.action == EnemyAI::EnemyTurnPlan::Action::Heal && mixedArea.castCenter &&
-                    EnemyAI::revalidatePlannedSkill(mixedArea, healer, grid, map, units, mixedSkills, basic),
-                "enemy failed to plan and revalidate a useful area heal with a buff");
-        auto outOfRangeArea = mixedArea;
-        outOfRangeArea.castCenter = Vec2i{4, 4};
-        require(!EnemyAI::revalidatePlannedSkill(outOfRangeArea, healer, grid, map, units, mixedSkills, basic),
-                "enemy accepted an out-of-range planned area center");
-        const Vec2i plannedTargetPosition = mixedArea.target->getPosition();
-        mixedArea.target->setPosition(Vec2i{4, 4});
-        require(!EnemyAI::revalidatePlannedSkill(mixedArea, healer, grid, map, units, mixedSkills, basic),
-                "enemy accepted an area plan after its target left the affected tiles");
-        mixedArea.target->setPosition(plannedTargetPosition);
-        ally.setCurrentHp(ally.getMaxHp());
-        secondAlly.setCurrentHp(secondAlly.getMaxHp());
-        mixedHeal.area = 0;
-        const std::unordered_map<std::string, SkillData> directMixedSkills{{mixedHeal.id, mixedHeal}};
-        const auto healthyBuff = EnemyAI::planTurn(healer, grid, map, units, &directMixedSkills, &basic);
-        require(healthyBuff.action == EnemyAI::EnemyTurnPlan::Action::Heal &&
-                    healthyBuff.target && healthyBuff.target->getTeam() == healer.getTeam(),
-                "enemy ignored a useful heal-and-buff on a healthy ally");
-        mixedHeal.area = 1;
-        mixedHeal.id = "zzz_mixed_heal";
-        UnitData choiceData = healerData;
-        choiceData.skillIds = {"heal", mixedHeal.id};
-        Unit chooser(choiceData, RaceData{}, GenderData{}, Vec2i{0, 0});
-        chooser.exhaustMovement();
-        ally.setCurrentHp(1);
-        units[0] = &chooser;
-        const std::unordered_map<std::string, SkillData> competingSkills{{heal.id, heal}, {mixedHeal.id, mixedHeal}};
-        const auto bestMixed = EnemyAI::planTurn(chooser, grid, map, units, &competingSkills, &basic);
-        require(bestMixed.skillId == mixedHeal.id,
-                "enemy ignored useful buffs when comparing otherwise equivalent area heals");
-    }
-
-    void testEnemyUsesSafeGlobalHealing()
-    {
-        Grid grid(5, 5);
-        TileMapData mapData;
-        mapData.width = 5;
-        mapData.height = 5;
-        mapData.tileWidth = 64;
-        mapData.tileHeight = 32;
-        mapData.layers.emplace_back();
-        BattleMap map;
-        require(map.buildFrom(mapData), "enemy global healing map failed to build");
-        UnitData healerData{};
-        healerData.team = 1;
-        healerData.maxMp = 8;
-        healerData.skillIds = {"heal"};
-        Unit healer(healerData, RaceData{}, GenderData{}, Vec2i{0, 0});
-        Unit ally(healerData, RaceData{}, GenderData{}, Vec2i{4, 0});
-        UnitData opponentData{};
-        Unit opponent(opponentData, RaceData{}, GenderData{}, Vec2i{4, 4});
-        ally.setCurrentHp(1);
-        SkillData heal = SkillLoader::load("assets/skills/heal.json");
-        heal.range = 1;
-        heal.targetAllUnits = true;
-        const std::unordered_map<std::string, SkillData> skills{{heal.id, heal}};
-        const SkillData basic = SkillData::makeBasicAttack();
-        std::vector<Unit *> units{&healer, &ally, &opponent};
-        const auto plan = EnemyAI::planTurn(healer, grid, map, units, &skills, &basic);
-        require(plan.target == &ally && !plan.wantsToMove &&
-                    EnemyAI::chooseHealingSkill(healer, &ally, grid, map, units, skills),
-                "enemy failed to use useful global healing beyond normal range");
-        PendingAttackController pending;
-        pending.begin(&healer, ally.getPosition(), &ally, &heal,
-                      heal.toRangeRuleFor(healer.getAtkRange(), healer.getJump()), grid, map, units);
-        require(pending.targets().size() == 3 &&
-                    std::find(pending.targets().begin(), pending.targets().end(), &opponent) != pending.targets().end(),
-                "global healing did not use all-unit targeting semantics");
-        opponent.setCurrentHp(1);
-        require(!EnemyAI::chooseHealingSkill(healer, &ally, grid, map, units, skills),
-                "enemy used global healing with equal hostile benefit");
-        healer.setCurrentHp(healer.getMaxHp());
-        ally.setCurrentHp(ally.getMaxHp());
-        opponent.setCurrentHp(opponent.getMaxHp());
-        heal.effectTypes.push_back(SkillEffectType::Buff);
-        heal.statKey = "defense";
-        heal.statAmount = 2;
-        heal.buffTurns = 2;
-        const std::unordered_map<std::string, SkillData> mixedSkills{{heal.id, heal}};
-        require(EnemyAI::chooseHealingSkill(healer, &ally, grid, map, units, mixedSkills),
-                "enemy ignored net-positive global healing and buff at full health");
-        healer.applyStatMod(StatKind::Defense, 2, 2);
-        require(!EnemyAI::chooseHealingSkill(healer, &ally, grid, map, units, mixedSkills),
-                "enemy used global healing and buff with equal hostile benefit");
-    }
 
     void testEnemyMovementTieUsesStableTileOrder()
     {
@@ -2209,87 +1851,8 @@ namespace
                 "movement committed a destination occupied after preview");
     }
 
-    void testEnemyAreaSkillAccountsForFriendlyFire()
-    {
-        Grid grid(5, 5);
-        TileMapData mapData;
-        mapData.width = 5;
-        mapData.height = 5;
-        mapData.tileWidth = 64;
-        mapData.tileHeight = 32;
-        mapData.layers.emplace_back();
-        BattleMap map;
-        require(map.buildFrom(mapData), "enemy area map failed to build");
-        UnitData data{};
-        data.team = 1;
-        data.skillIds = {"fireball"};
-        Unit enemy(data, RaceData{}, GenderData{}, Vec2i{0, 0});
-        Unit ally(data, RaceData{}, GenderData{}, Vec2i{2, 1});
-        data.team = 0;
-        Unit target(data, RaceData{}, GenderData{}, Vec2i{2, 0});
-        SkillData fireball = SkillLoader::load("assets/skills/fireball.json");
-        const std::unordered_map<std::string, SkillData> skills{{fireball.id, fireball}};
-        const SkillData basic = SkillData::makeBasicAttack();
-        std::vector<Unit *> units{&enemy, &target};
-        require(EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, skills, basic) != nullptr,
-                "enemy failed to select useful area skill");
-        units.push_back(&ally);
-        require(EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, skills, basic) == nullptr,
-                "enemy selected area skill with equal friendly-fire cost");
-        const auto plan = EnemyAI::planTurn(enemy, grid, map, units, &skills, &basic);
-        require(plan.target == &target && !plan.wantsToMove && plan.castCenter &&
-                    *plan.castCenter != target.getPosition() &&
-                    *plan.castCenter != ally.getPosition(),
-                "enemy failed to use an empty area center that avoids friendly fire");
-        PendingAttackController pending;
-        const RangeRule rule = fireball.toRangeRuleFor(enemy.getAtkRange(), enemy.getJump());
-        pending.begin(&enemy, *plan.castCenter, &target, &fireball, rule, grid, map, units);
-        require(pending.targets().size() == 1 && pending.targets().front() == &target,
-                "planned area center does not hit only the intended opponent");
-        ally.setPosition(*plan.castCenter);
-        require(EnemyAI::chooseOffensiveSkill(enemy, &target, grid, map, units, skills, basic,
-                                              plan.castCenter) == nullptr,
-                "enemy accepted a stale area center occupied by an ally");
 
-        enemy.setPosition(Vec2i{0, 0});
-        target.setPosition(Vec2i{4, 2});
-        ally.setPosition(Vec2i{4, 3});
-        const auto movePlan = EnemyAI::planTurn(enemy, grid, map, units, &skills, &basic);
-        require(movePlan.target == &target && movePlan.wantsToMove && movePlan.castCenter,
-                "enemy failed to move into range of a safe empty area center");
-
-        enemy.setPosition(Vec2i{0, 0});
-        target.setPosition(Vec2i{2, 0});
-        Unit secondTarget(data, RaceData{}, GenderData{}, Vec2i{3, 1});
-        units = {&enemy, &target, &secondTarget};
-        const auto bestPlan = EnemyAI::planTurn(enemy, grid, map, units, &skills, &basic);
-        require(bestPlan.target != nullptr, "enemy did not plan an area attack");
-        const Vec2i center = bestPlan.castCenter.value_or(bestPlan.target->getPosition());
-        PendingAttackController bestPending;
-        bestPending.begin(&enemy, center, bestPlan.target, &fireball,
-                          fireball.toRangeRuleFor(enemy.getAtkRange(), enemy.getJump()), grid, map, units);
-        require(std::find(bestPending.targets().begin(), bestPending.targets().end(), &target) != bestPending.targets().end() &&
-                    std::find(bestPending.targets().begin(), bestPending.targets().end(), &secondTarget) != bestPending.targets().end(),
-                "enemy chose a weaker area cast when a center hits both opponents");
-        target.setPosition(Vec2i{4, 0});
-        secondTarget.setPosition(Vec2i{4, 2});
-        const auto improvedMove = EnemyAI::planTurn(enemy, grid, map, units, &skills, &basic);
-        require(improvedMove.wantsToMove && improvedMove.castCenter && improvedMove.target,
-                "enemy stayed in place instead of moving for a stronger area cast");
-        PendingAttackController movedPending;
-        movedPending.begin(&enemy, *improvedMove.castCenter, improvedMove.target, &fireball,
-                           fireball.toRangeRuleFor(enemy.getAtkRange(), enemy.getJump()), grid, map, units);
-        require(std::find(movedPending.targets().begin(), movedPending.targets().end(), &target) != movedPending.targets().end() &&
-                    std::find(movedPending.targets().begin(), movedPending.targets().end(), &secondTarget) != movedPending.targets().end(),
-                "enemy movement did not enable the stronger area cast");
-        std::swap(units[1], units[2]);
-        const auto reordered = EnemyAI::planTurn(enemy, grid, map, units, &skills, &basic);
-        require(reordered.target == improvedMove.target && reordered.destination == improvedMove.destination &&
-                    reordered.castCenter == improvedMove.castCenter && reordered.wantsToMove == improvedMove.wantsToMove,
-                "move-and-cast plan changed with unit order");
-    }
-
-    void testEnemySkillPlayback()
+    void testSharedSkillResolutionAndBattleRewards()
     {
         App app("Battle integration test", 1280, 720);
         {
@@ -2411,6 +1974,35 @@ namespace
                     "skill window allowed equipping past the active-slot limit");
         }
         StateMachine<Scene> machine;
+        {
+            BattleState tutorial(machine, App::getRenderer(),
+                                 BattleRequest{.mapPath = "assets/maps/1v1_test.tmj", .tutorial = true}, {});
+            tutorial.onEnter();
+            auto opening = tutorial.makeDeploymentContext();
+            require(opening.session.getCurrentUnit() != nullptr, "tutorial has no first actor");
+            const Vec2f view = opening.camera.getViewportSize();
+            const Vec2f mid{(static_cast<float>(opening.mapData.width) - 1.f) * 0.5f,
+                            (static_cast<float>(opening.mapData.height) - 1.f) * 0.5f};
+            Vec2f center = tileToIso(mid, opening.mapData.tileWidth, opening.mapData.tileHeight);
+            center.y -= opening.camera.getMapBoundsTopExtra() * 0.5f;
+            const float scale = opening.camera.getZoom() * opening.camera.getRenderScale();
+            const Vec2f expected = center - view * (0.5f / scale);
+            const Vec2f start = opening.camera.getOffset();
+            require(std::abs(start.x - expected.x) < 0.01f &&
+                        std::abs(start.y - expected.y) < 0.01f,
+                    "tutorial did not open on map center");
+            tutorial.update(0.6f);
+            tutorial.update(0.4f);
+            require(opening.camera.getOffset() != start,
+                    "tutorial did not pan from map center to the first actor");
+            tutorial.update(1.0f);
+            const Vec2f settled = opening.camera.getOffset();
+            tutorial.update(0.1f);
+            tutorial.update(0.016f);
+            require(opening.camera.getOffset() == settled,
+                    "tutorial opening blinked when the controls tip appeared");
+            tutorial.onExit();
+        }
         BattleState state(machine, App::getRenderer(),
                           BattleRequest{.mapPath = "assets/maps/1v1_test.tmj"}, {});
         state.onEnter();
@@ -2498,6 +2090,7 @@ namespace
         const auto debuffIt = ctx.skillDB.find("sunder");
         require(debuffIt != ctx.skillDB.end(), "missing debuff skill");
         const int beforeHp = player->getCurrentHp();
+        ctx.floatingText.clear();
         ctx.pendingActor = actor;
         menu.attackResolution.pendingSkillId() = debuffIt->first;
         menu.attackResolution.prepare(actor, player->getPosition(), player, &debuffIt->second, false);
@@ -2506,6 +2099,7 @@ namespace
         menu.attackResolution.processNextResult();
         require(player->getCurrentHp() == beforeHp && !player->isDead(),
                 "pure debuff dealt damage");
+        require(ctx.floatingText.getEntries().empty(), "debuff produced floating status text");
         menu.attackResolution.processNextResult();
 
         {
@@ -2657,11 +2251,97 @@ namespace
             require(rejected, "invalid healing recipient was accepted");
             testSkills.erase("test_mixed");
         }
+        {
+            auto &testSkills = const_cast<std::unordered_map<std::string, SkillData> &>(ctx.skillDB);
+            SkillData sequence = ctx.skillDB.at("fireball");
+            sequence.id = "test_sequence";
+            sequence.area = 1;
+            sequence.neverMiss = true;
+            sequence.visualOnHit = {};
+            sequence.statuses = {{.type = StatusType::Burn, .turns = 2, .damagePerTick = 1, .chance = 100}};
+            testSkills.insert_or_assign(sequence.id, sequence);
+            ctx.session.init({UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{0, 0}, .team = 2},
+                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0}, .team = 0},
+                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 0}, .team = 0}});
+            actor = ctx.session.getUnitPtrs()[0];
+            Unit *first = ctx.session.getUnitPtrs()[2];
+            Unit *second = ctx.session.getUnitPtrs()[1];
+            ctx.pendingActor = actor;
+            ctx.floatingText.clear();
+            menu.attackResolution.pendingSkillId() = sequence.id;
+            menu.attackResolution.prepare(actor, first->getPosition(), first, &sequence, false);
+            CombatResult rolled{};
+            rolled.hit = true;
+            rolled.damage = 1;
+            menu.attackResolution.beginResolution(actor, &sequence, true, &rolled);
+            require(menu.attackResolution.currentHitTarget() == first,
+                    "sequence did not start at the aim target");
+            menu.attackResolution.processNextResult();
+            require(ctx.floatingText.getEntries().empty(), "damage text preceded target animation");
+            menu.attackResolution.processNextResult();
+            require(ctx.floatingText.getEntries().size() == 1 &&
+                        first->hasStatus(StatusType::Burn) &&
+                        ctx.floatingText.getEntries().front().ttl < 1.f &&
+                        menu.attackResolution.hasPendingAdvance() &&
+                        menu.attackResolution.currentHitTarget() == first,
+                    "target text was not paced before advancing");
+            menu.attackResolution.advanceFocus();
+            require(menu.attackResolution.currentHitTarget() == second,
+                    "sequence did not follow the selected target order");
+            menu.attackResolution.cancel();
+            sequence.effectPerTarget = false;
+            testSkills.insert_or_assign(sequence.id, sequence);
+            ctx.floatingText.clear();
+            menu.attackResolution.pendingSkillId() = sequence.id;
+            menu.attackResolution.prepare(actor, first->getPosition(), first, &sequence, false);
+            menu.attackResolution.beginResolution(actor, &sequence, true, &rolled);
+            require(menu.attackResolution.areaEffectActive() && ctx.floatingText.getEntries().empty(),
+                    "single area animation did not precede target outcomes");
+            menu.attackResolution.finishAreaEffect();
+            menu.attackResolution.processNextResult();
+            require(ctx.floatingText.getEntries().size() == 1 &&
+                        menu.attackResolution.hasPendingAdvance(),
+                    "single area animation did not lead to individual target text");
+            menu.attackResolution.cancel();
+            testSkills.erase(sequence.id);
+        }
+        {
+            const UnitSpawn actorSpawn{.unitFilePath = "assets/units/soldier.json",
+                                       .startPos = Vec2i{0, 0}, .team = 2};
+            const UnitSpawn targetSpawn{.unitFilePath = "assets/units/soldier.json",
+                                        .startPos = Vec2i{1, 0}, .team = 0};
+            ctx.session.init({actorSpawn, targetSpawn});
+            actor = ctx.session.getUnitPtrs()[0];
+            player = ctx.session.getUnitPtrs()[1];
+            ctx.pendingActor = actor;
+            menu.attackResolution.pendingSkillId() = koIt->first;
+            menu.attackResolution.prepare(actor, player->getPosition(), player, &koIt->second, false);
+            menu.attackResolution.beginResolution(actor, &koIt->second, true);
+            const auto originalCenter = menu.attackResolution.currentHitCenter();
+            const auto generation = ctx.session.unitGeneration(player);
+            const Vec2i lastTile{2, 0};
+            player->setPosition(lastTile);
+            player->kill();
+            ctx.session.replaceUnit(player, targetSpawn);
+            require(ctx.session.unitGeneration(player) != generation,
+                    "replaced unit retained the previous identity");
+            require(ctx.session.retiredUnitPosition(generation) == lastTile,
+                    "replacement lost the original unit's last position");
+            menu.attackResolution.refreshTargetPositions();
+            require(menu.attackResolution.currentHitTarget() == nullptr &&
+                        menu.attackResolution.currentHitCenter() != originalCenter,
+                    "replaced target did not retain its last animation focus");
+            const int replacementHp = player->getCurrentHp();
+            for (int i = 0; i < 5 && ctx.pendingResolution != BattleState::PendingResolution::None; ++i)
+                menu.attackResolution.processNextResult();
+            require(player->getCurrentHp() == replacementHp,
+                    "pending attack affected a replacement unit");
+        }
         state.onExit();
 
         namespace fs = std::filesystem;
         const fs::path unitFile = fs::temp_directory_path() /
-                                  ("trpg-enemy-skill-" +
+                                  ("trpg-enemy-basic-" +
                                    std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()) + ".json");
         struct RemoveFixture
         {
@@ -2684,596 +2364,36 @@ namespace
         auto liveCtx = live.makeAttackResolutionContext();
         auto deployment = live.makeDeploymentContext();
         auto liveMenu = live.makeMenuContext();
-        TileMapData mapData;
-        mapData.width = 5;
-        mapData.height = 5;
-        mapData.tileWidth = 64;
-        mapData.tileHeight = 32;
-        mapData.layers.emplace_back();
-        liveCtx.grid = Grid(5, 5);
-        require(liveCtx.battleMap.buildFrom(mapData), "enemy playback map failed to build");
         liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 0}, .team = 0}});
+                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0}, .team = 0}});
         actor = liveCtx.session.getUnitPtrs()[0];
-        require(liveCtx.session.getCurrentUnit() == actor, "live enemy did not start first");
+        player = liveCtx.session.getUnitPtrs()[1];
+        const int beforeEnemyMp = actor->getCurrentMp();
         PartyContext::instance().markBattleControlsTutorialShown();
         live.update(1.f);
         liveMenu.uiManager.popById(WindowId::BattleDialog);
         liveMenu.uiManager.popById(WindowId::BattleDeploymentConfirm);
         deployment.flowPhase = BattleState::BattleFlowPhase::Combat;
-#if defined(_DEBUG)
-        liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 0},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 0}, .team = 2}});
-        actor = liveCtx.session.getCurrentUnit();
         live.update(0.f);
         live.update(2.f);
         live.update(0.f);
-        SDL_Event toggle{};
-        toggle.type = SDL_EVENT_KEY_DOWN;
-        toggle.key.scancode = SDL_SCANCODE_F12;
-        require(SDL_PushEvent(&toggle) && Input::instance().pollEvents(), "could not toggle autoplay");
-        require(Input::instance().isKeyPressed(KeyCode::DebugToggle), "autoplay toggle key mapping differs");
-        live.handleInput();
-        toggle.type = SDL_EVENT_KEY_UP;
-        require(SDL_PushEvent(&toggle) && Input::instance().pollEvents(), "could not release autoplay toggle");
-        require(liveCtx.pendingResolution == BattleState::PendingResolution::EnemyAction,
-                "autoplay bypassed the skill planning and playback pipeline");
-        toggle.type = SDL_EVENT_KEY_DOWN;
-        require(SDL_PushEvent(&toggle) && Input::instance().pollEvents(), "could not retry autoplay toggle");
-        live.handleInput();
-        toggle.type = SDL_EVENT_KEY_UP;
-        require(SDL_PushEvent(&toggle) && Input::instance().pollEvents(), "could not release autoplay retry");
-        require(live.makeHumanTurnContext().controlMode == BattleState::PlayerControlMode::AI,
-                "control switched in the middle of an automated action");
-        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::ResolvingHits; ++i)
-            live.update(0.1f);
-        require(liveCtx.pendingResolution == BattleState::PendingResolution::ResolvingHits &&
-                    liveMenu.attackResolution.pendingSkillId() == "thunder_jolt",
-                "autoplay did not choose the available skill");
-        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::None; ++i)
-            live.update(0.1f);
-        require(liveCtx.pendingResolution == BattleState::PendingResolution::None &&
-                    actor->getMajorAction() == MajorAction::Skill && actor->getCurrentMp() == 4 &&
-                    liveCtx.session.getCurrentUnit() == liveCtx.session.getUnitPtrs()[1],
-                "autoplay skill did not spend resources and advance exactly once");
-        {
-            auto &testSkills = const_cast<std::unordered_map<std::string, SkillData> &>(liveCtx.skillDB);
-            SkillData &basic = testSkills.at("basic_attack");
-            const bool originalNeverMiss = basic.neverMiss;
-            basic.neverMiss = true;
-            liveCtx.session.init({UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{0, 0}, .team = 0},
-                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0}, .team = 2},
-                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 4}, .team = 2}});
-            Unit *victim = liveCtx.session.getUnitPtrs()[1];
-            victim->setCurrentHp(1);
-            int autoplayDeaths = 0;
-            BattleDefinition deathEvents;
-            deathEvents.events.push_back(BattleEvent{
-                .trigger = BattleTriggerType::OnUnitDeath,
-                .actions = {BattleEventAction{.type = BattleActionType::PlayAnimation, .text = "death"}}});
-            liveCtx.eventSystem.initialize(deathEvents, BattleEventSystem::Callbacks{
-                .playAnimation = [&autoplayDeaths](const std::string &) { ++autoplayDeaths; }});
-            live.processCurrentTurn();
-            for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::None; ++i)
-                live.update(0.1f);
-            basic.neverMiss = originalNeverMiss;
-            require(victim->isDead() && autoplayDeaths == 1,
-                    "autoplay basic attack did not report the enemy death exactly once");
-        }
-        liveCtx.floatingText.clear();
-        toggle.type = SDL_EVENT_KEY_DOWN;
-        require(SDL_PushEvent(&toggle) && Input::instance().pollEvents(), "could not return to human control");
-        live.handleInput();
-        toggle.type = SDL_EVENT_KEY_UP;
-        require(SDL_PushEvent(&toggle) && Input::instance().pollEvents(), "could not release control toggle");
-        liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 0}, .team = 0}});
-        actor = liveCtx.session.getUnitPtrs()[0];
-#endif
-        liveCtx.pendingActor = actor;
-        liveCtx.pendingResolution = BattleState::PendingResolution::EnemyAction;
-        liveCtx.turnState = BattleState::TurnState::WaitingForAnimation;
-        liveCtx.turnTimer = 0.f;
-        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::ResolvingHits; ++i)
-            live.update(0.1f);
-        require(liveCtx.pendingResolution == BattleState::PendingResolution::ResolvingHits &&
-                    liveMenu.attackResolution.pendingSkillId() == "thunder_jolt",
-                "live enemy turn did not begin its authored skill");
-        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::None; ++i)
-            live.update(0.1f);
-        require(liveCtx.pendingResolution == BattleState::PendingResolution::None &&
-                    actor->getCurrentMp() == 4 && actor->getMajorAction() == MajorAction::Skill &&
-                    actor->getPosition() == Vec2i{1, 0} &&
-                    actor->getMoveRangeLeft() == 0 &&
-                    liveCtx.session.getCurrentUnit() == liveCtx.session.getUnitPtrs()[1],
-                "live enemy skill did not finish, spend resources, and advance once");
-        {
-            std::ifstream input("assets/units/soldier.json");
-            require(input.good(), "could not read basic-attack fixture template");
-            nlohmann::json unit = nlohmann::json::parse(input);
-            unit["skills"] = nlohmann::json::array({"thunder_jolt"});
-            unit["attack"] = 50;
-            std::ofstream output(unitFile);
-            output << unit;
-            require(output.good(), "could not write basic-attack fixture template");
-        }
-        liveCtx.grid = Grid(5, 5);
-        liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0}, .team = 0},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{3, 0}, .team = 0}});
-        actor = liveCtx.session.getUnitPtrs()[0];
-        player = liveCtx.session.getUnitPtrs()[1];
-        player->applyStatMod(StatKind::Evasion, -100, 3);
-        liveCtx.pendingActor = actor;
-        liveCtx.pendingResolution = BattleState::PendingResolution::EnemyAction;
-        liveCtx.turnState = BattleState::TurnState::WaitingForAnimation;
-        liveCtx.turnTimer = 0.f;
-        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::None; ++i)
-            live.update(0.1f);
-        require(liveCtx.pendingResolution == BattleState::PendingResolution::None &&
-                    actor->getPosition() == Vec2i{0, 0} && actor->getMajorAction() == MajorAction::Attack &&
-                    actor->getCurrentMp() == 8 && player->getCurrentHp() < player->getMaxHp(),
-                "live enemy did not execute its stronger basic attack");
-        {
-            std::ifstream input("assets/units/soldier.json");
-            require(input.good(), "could not read healing fixture template");
-            nlohmann::json unit = nlohmann::json::parse(input);
-            unit["skills"] = nlohmann::json::array({"heal"});
-            std::ofstream output(unitFile);
-            output << unit;
-            require(output.good(), "could not write healing fixture template");
-        }
-        liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 4}, .team = 0}});
-        actor = liveCtx.session.getUnitPtrs()[0];
-        ally = liveCtx.session.getUnitPtrs()[1];
-        ally->setCurrentHp(1);
-        liveCtx.pendingActor = actor;
-        liveCtx.pendingResolution = BattleState::PendingResolution::EnemyAction;
-        liveCtx.turnState = BattleState::TurnState::WaitingForAnimation;
-        liveCtx.turnTimer = 0.f;
-        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::ResolvingHits; ++i)
-            live.update(0.1f);
-        require(liveCtx.pendingResolution == BattleState::PendingResolution::ResolvingHits &&
-                    liveMenu.attackResolution.pendingSkillId() == "heal",
-                "live enemy turn did not begin its healing skill");
-        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::None; ++i)
-            live.update(0.1f);
-        require(ally->getCurrentHp() == 14 && actor->getCurrentMp() == 5 &&
-                    actor->getMajorAction() == MajorAction::Skill &&
-                    actor->getMoveRangeLeft() == 0 && liveCtx.session.getCurrentUnit() == ally,
-                "live enemy healing did not apply, charge, and advance once");
-        liveCtx.grid = Grid(5, 5);
-        liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 4}, .team = 0}});
-        actor = liveCtx.session.getUnitPtrs()[0];
-        ally = liveCtx.session.getUnitPtrs()[1];
-        ally->setCurrentHp(1);
-        liveCtx.pendingActor = actor;
-        liveCtx.pendingResolution = BattleState::PendingResolution::EnemyAction;
-        liveCtx.turnState = BattleState::TurnState::WaitingForAnimation;
-        liveCtx.turnTimer = 0.f;
-        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::ResolvingHits; ++i)
-            live.update(0.1f);
-        require(liveCtx.pendingResolution == BattleState::PendingResolution::ResolvingHits &&
-                    actor->getPosition() == Vec2i{1, 0} &&
-                    liveMenu.attackResolution.pendingSkillId() == "heal",
-                "live enemy did not move into healing range");
-        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::None; ++i)
-            live.update(0.1f);
-        require(ally->getCurrentHp() == 14 && actor->getCurrentMp() == 5 &&
-                    actor->getMoveRangeLeft() == 0 && liveCtx.session.getCurrentUnit() == ally,
-                "live move-to-heal did not finish, charge, and advance once");
-        liveCtx.grid = Grid(5, 5);
-        liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 4}, .team = 0}});
-        actor = liveCtx.session.getUnitPtrs()[0];
-        ally = liveCtx.session.getUnitPtrs()[1];
-        ally->setCurrentHp(1);
+
         liveCtx.pendingActor = actor;
         liveCtx.pendingResolution = BattleState::PendingResolution::EnemyAction;
         liveCtx.turnState = BattleState::TurnState::WaitingForAnimation;
         liveCtx.turnTimer = 0.f;
         live.update(0.1f);
-        require(live.movementAnimation().isAnimating(), "enemy did not start its planned healing move");
-        actor->setCurrentMp(0);
-        live.movementAnimation().update(10.f);
-        require(ally->getCurrentHp() == 1 && actor->getCurrentMp() == 0 &&
-                    actor->getMajorAction() == MajorAction::None && actor->getMoveRangeLeft() == 0 &&
-                    liveCtx.session.getCurrentUnit() == ally,
-                "enemy executed an unaffordable heal after moving");
-        liveCtx.grid = Grid(5, 5);
-        liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 4}, .team = 0}});
-        actor = liveCtx.session.getUnitPtrs()[0];
-        ally = liveCtx.session.getUnitPtrs()[1];
-        ally->setCurrentHp(1);
-        liveCtx.pendingActor = actor;
-        liveCtx.pendingResolution = BattleState::PendingResolution::EnemyAction;
-        liveCtx.turnState = BattleState::TurnState::WaitingForAnimation;
-        liveCtx.turnTimer = 0.f;
-        live.update(0.1f);
-        require(live.movementAnimation().isAnimating(), "enemy did not start its planned move before death");
-        liveCtx.session.applyKo(*actor);
-        live.movementAnimation().update(10.f);
-        require(actor->isDead() && ally->getCurrentHp() == 1 && actor->getCurrentMp() == 8 &&
-                    actor->getMajorAction() == MajorAction::None &&
-                    liveCtx.pendingResolution == BattleState::PendingResolution::None &&
-                    liveCtx.session.getCurrentUnit() == ally,
-                "enemy executed an action after dying during movement");
-        liveCtx.grid = Grid(5, 5);
-        liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 4}, .team = 0}});
-        actor = liveCtx.session.getUnitPtrs()[0];
-        ally = liveCtx.session.getUnitPtrs()[1];
-        player = liveCtx.session.getUnitPtrs()[2];
-        ally->setCurrentHp(1);
-        liveCtx.pendingActor = actor;
-        liveCtx.pendingResolution = BattleState::PendingResolution::EnemyAction;
-        liveCtx.turnState = BattleState::TurnState::WaitingForAnimation;
-        liveCtx.turnTimer = 0.f;
-        live.update(0.1f);
-        require(live.movementAnimation().isAnimating(), "enemy did not start its move before target death");
-        liveCtx.session.applyKo(*ally);
-        live.movementAnimation().update(10.f);
-        require(ally->isDead() && actor->getCurrentMp() == 8 &&
-                    actor->getMajorAction() == MajorAction::None &&
-                    liveCtx.pendingResolution == BattleState::PendingResolution::None,
-                "enemy executed a heal after its target died during movement");
-        live.update(0.1f);
-        require(liveCtx.session.getCurrentUnit() == player,
-                "battle did not skip the dead target's next turn");
-        liveCtx.grid = Grid(5, 5);
-        liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 0}, .team = 0}});
-        actor = liveCtx.session.getUnitPtrs()[0];
-        ally = liveCtx.session.getUnitPtrs()[1];
-        ally->setCurrentHp(1);
-        liveCtx.pendingActor = actor;
-        liveCtx.pendingResolution = BattleState::PendingResolution::EnemyAction;
-        liveCtx.turnState = BattleState::TurnState::WaitingForAnimation;
-        liveCtx.turnTimer = 0.f;
-        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::ResolvingHits; ++i)
-            live.update(0.1f);
-        require(liveCtx.pendingResolution == BattleState::PendingResolution::ResolvingHits &&
+        require(liveCtx.pendingResolution == BattleState::PendingResolution::PlayerConfirmedAttack &&
                     actor->getPosition() == Vec2i{0, 0} &&
-                    liveMenu.attackResolution.pendingSkillId() == "heal",
-                "live enemy did not prioritize the more useful heal");
-        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::None; ++i)
-            live.update(0.1f);
-        require(ally->getCurrentHp() == 14 && actor->getCurrentMp() == 5 &&
-                    actor->getMajorAction() == MajorAction::Skill && liveCtx.session.getCurrentUnit() == ally,
-                "live prioritized heal did not resolve and advance once");
-        {
-            auto &testSkills = const_cast<std::unordered_map<std::string, SkillData> &>(liveCtx.skillDB);
-            SkillData &heal = testSkills.at("heal");
-            const SkillData originalHeal = heal;
-            struct RestoreSkill
-            {
-                SkillData &skill;
-                const SkillData original;
-                ~RestoreSkill() { skill = original; }
-            } restore{heal, originalHeal};
-            heal.area = 1;
-            heal.effectTypes.push_back(SkillEffectType::Buff);
-            heal.statKey = "defense";
-            heal.statAmount = 2;
-            heal.buffTurns = 2;
-            liveCtx.grid = Grid(5, 5);
-            liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 2},
-                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0}, .team = 2},
-                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 1}, .team = 2},
-                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 4}, .team = 0}});
-            actor = liveCtx.session.getUnitPtrs()[0];
-            ally = liveCtx.session.getUnitPtrs()[1];
-            Unit *secondAlly = liveCtx.session.getUnitPtrs()[2];
-            ally->setCurrentHp(1);
-            secondAlly->setCurrentHp(1);
-            liveCtx.pendingActor = actor;
-            liveCtx.pendingResolution = BattleState::PendingResolution::EnemyAction;
-            liveCtx.turnState = BattleState::TurnState::WaitingForAnimation;
-            liveCtx.turnTimer = 0.f;
-            for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::ResolvingHits; ++i)
-                live.update(0.1f);
-            require(liveCtx.pendingResolution == BattleState::PendingResolution::ResolvingHits &&
-                        liveMenu.attackResolution.pendingSkillId() == "heal" &&
-                        liveMenu.attackResolution.pendingAttack().targets().size() >= 2,
-                    "live enemy did not plan its area heal");
-            for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::None; ++i)
-                live.update(0.1f);
-            require(ally->getCurrentHp() == 14 && secondAlly->getCurrentHp() == 14 &&
-                        ally->activeStatMod(StatKind::Defense) == 2 &&
-                        secondAlly->activeStatMod(StatKind::Defense) == 2 &&
-                        actor->getCurrentMp() == 5 && liveCtx.session.getCurrentUnit() == ally,
-                    "live mixed area heal did not heal and buff both allies or advance once");
-        }
-        {
-            std::ifstream input("assets/units/soldier.json");
-            require(input.good(), "could not read area fixture template");
-            nlohmann::json unit = nlohmann::json::parse(input);
-            unit["skills"] = nlohmann::json::array({"fireball"});
-            std::ofstream output(unitFile);
-            output << unit;
-            require(output.good(), "could not write area fixture template");
-        }
-        liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 1}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 0}, .team = 0}});
-        actor = liveCtx.session.getUnitPtrs()[0];
-        ally = liveCtx.session.getUnitPtrs()[1];
-        player = liveCtx.session.getUnitPtrs()[2];
-        const int allyHp = ally->getCurrentHp();
-        liveCtx.pendingActor = actor;
-        liveCtx.pendingResolution = BattleState::PendingResolution::EnemyAction;
-        liveCtx.turnState = BattleState::TurnState::WaitingForAnimation;
-        liveCtx.turnTimer = 0.f;
-        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::ResolvingHits; ++i)
-            live.update(0.1f);
-        const auto &area = liveMenu.attackResolution.pendingAttack();
-        require(liveCtx.pendingResolution == BattleState::PendingResolution::ResolvingHits &&
-                    liveMenu.attackResolution.pendingSkillId() == "fireball" &&
-                    area.center() != player->getPosition() &&
-                    area.targets().size() == 1 && area.targets().front() == player,
-                "live enemy area cast did not preserve its safe center");
+                    !actor->hasMoved() && actor->getCurrentMp() == beforeEnemyMp &&
+                    liveMenu.attackResolution.pendingSkillId() == kBasicAttackSkillId,
+                "live enemy did not use a stationary basic attack despite having an equipped skill");
         for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::None; ++i)
             live.update(0.1f);
         require(liveCtx.pendingResolution == BattleState::PendingResolution::None &&
-                    ally->getCurrentHp() == allyHp && actor->getCurrentMp() == 3 &&
-                    actor->getMajorAction() == MajorAction::Skill &&
-                    liveCtx.session.getCurrentUnit() == ally,
-                "live enemy area cast did not finish safely and advance once");
-        liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 3}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 2}, .team = 0}});
-        actor = liveCtx.session.getUnitPtrs()[0];
-        ally = liveCtx.session.getUnitPtrs()[1];
-        player = liveCtx.session.getUnitPtrs()[2];
-        liveCtx.pendingActor = actor;
-        liveCtx.pendingResolution = BattleState::PendingResolution::EnemyAction;
-        liveCtx.turnState = BattleState::TurnState::WaitingForAnimation;
-        liveCtx.turnTimer = 0.f;
-        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::ResolvingHits; ++i)
-            live.update(0.1f);
-        const auto &movedArea = liveMenu.attackResolution.pendingAttack();
-        require(liveCtx.pendingResolution == BattleState::PendingResolution::ResolvingHits &&
-                    actor->getPosition() != Vec2i{0, 0} &&
-                    liveMenu.attackResolution.pendingSkillId() == "fireball" &&
-                    movedArea.targets().size() == 1 && movedArea.targets().front() == player,
-                "live enemy failed to move and preserve its safe area cast");
-        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::None; ++i)
-            live.update(0.1f);
-        require(liveCtx.pendingResolution == BattleState::PendingResolution::None &&
-                    ally->getCurrentHp() == allyHp && actor->getCurrentMp() == 3 &&
-                    liveCtx.session.getCurrentUnit() == ally,
-                "live move-to-area cast did not finish safely and advance once");
-        {
-            std::ifstream input("assets/units/soldier.json");
-            require(input.good(), "could not read buff fixture template");
-            nlohmann::json unit = nlohmann::json::parse(input);
-            unit["skills"] = nlohmann::json::array({"valor"});
-            std::ofstream output(unitFile);
-            output << unit;
-            require(output.good(), "could not write buff fixture template");
-        }
-        liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 4}, .team = 0}});
-        actor = liveCtx.session.getUnitPtrs()[0];
-        ally = liveCtx.session.getUnitPtrs()[1];
-        liveCtx.pendingActor = actor;
-        liveCtx.pendingResolution = BattleState::PendingResolution::EnemyAction;
-        liveCtx.turnState = BattleState::TurnState::WaitingForAnimation;
-        liveCtx.turnTimer = 0.f;
-        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::ResolvingHits; ++i)
-            live.update(0.1f);
-        require(liveCtx.pendingResolution == BattleState::PendingResolution::ResolvingHits &&
-                    liveMenu.attackResolution.pendingSkillId() == "valor",
-                "live enemy did not choose its buff");
-        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::None; ++i)
-            live.update(0.1f);
-        require(actor->hasStatus(StatusType::AttackUp) && actor->getCurrentMp() == 6 &&
-                    actor->getMajorAction() == MajorAction::Skill &&
-                    liveCtx.session.getCurrentUnit() == ally,
-                "live enemy buff failed to apply or advance");
-        {
-            std::ifstream input("assets/units/soldier.json");
-            require(input.good(), "could not read mixed-support fixture template");
-            nlohmann::json unit = nlohmann::json::parse(input);
-            unit["skills"] = nlohmann::json::array({"heal", "valor"});
-            std::ofstream output(unitFile);
-            output << unit;
-            require(output.good(), "could not write mixed-support fixture template");
-        }
-        {
-            auto &testSkills = const_cast<std::unordered_map<std::string, SkillData> &>(liveCtx.skillDB);
-            SkillData &valor = testSkills.at("valor");
-            const SkillData originalValor = valor;
-            struct RestoreSkill
-            {
-                SkillData &skill;
-                const SkillData original;
-                ~RestoreSkill() { skill = original; }
-            } restore{valor, originalValor};
-            valor.targetAllUnits = true;
-            liveCtx.grid = Grid(5, 5);
-            liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 2},
-                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0}, .team = 2},
-                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{0, 1}, .team = 2},
-                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 4}, .team = 0}});
-            actor = liveCtx.session.getUnitPtrs()[0];
-            ally = liveCtx.session.getUnitPtrs()[1];
-            actor->setCurrentHp(actor->getMaxHp() - 1);
-            ally->setCurrentHp(ally->getMaxHp() - 1);
-            liveCtx.pendingActor = actor;
-            liveCtx.pendingResolution = BattleState::PendingResolution::EnemyAction;
-            liveCtx.turnState = BattleState::TurnState::WaitingForAnimation;
-            liveCtx.turnTimer = 0.f;
-            for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::ResolvingHits; ++i)
-                live.update(0.1f);
-            require(liveCtx.pendingResolution == BattleState::PendingResolution::ResolvingHits &&
-                        liveMenu.attackResolution.pendingSkillId() == "valor",
-                    "live enemy replaced its selected global buff with healing");
-            for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::None; ++i)
-                live.update(0.1f);
-            require(actor->hasStatus(StatusType::AttackUp) && ally->hasStatus(StatusType::AttackUp) &&
-                        actor->getCurrentHp() == actor->getMaxHp() - 1 && actor->getCurrentMp() == 6 &&
-                        liveCtx.session.getCurrentUnit() == ally,
-                    "live global buff did not resolve and advance once");
-        }
-        {
-            std::ifstream input("assets/units/soldier.json");
-            require(input.good(), "could not read debuff fixture template");
-            nlohmann::json unit = nlohmann::json::parse(input);
-            unit["skills"] = nlohmann::json::array({"sunder"});
-            std::ofstream output(unitFile);
-            output << unit;
-            require(output.good(), "could not write debuff fixture template");
-        }
-        liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 0}, .team = 0}});
-        actor = liveCtx.session.getUnitPtrs()[0];
-        player = liveCtx.session.getUnitPtrs()[1];
-        actor->applyStatMod(StatKind::Magic, 100, 3);
-        player->applyStatMod(StatKind::Evasion, -100, 3);
-        actor->exhaustMovement();
-        const int beforeDebuffHp = player->getCurrentHp();
-        liveCtx.pendingActor = actor;
-        liveCtx.pendingResolution = BattleState::PendingResolution::EnemyAction;
-        liveCtx.turnState = BattleState::TurnState::WaitingForAnimation;
-        liveCtx.turnTimer = 0.f;
-        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::ResolvingHits; ++i)
-            live.update(0.1f);
-        require(liveCtx.pendingResolution == BattleState::PendingResolution::ResolvingHits &&
-                    liveMenu.attackResolution.pendingSkillId() == "sunder",
-                "live enemy did not choose its pure debuff");
-        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::None; ++i)
-            live.update(0.1f);
-        require(player->getCurrentHp() == beforeDebuffHp && actor->getCurrentMp() == 5 &&
-                    actor->getMajorAction() == MajorAction::Skill &&
+                    actor->getMajorAction() == MajorAction::Attack &&
                     liveCtx.session.getCurrentUnit() == player,
-                "live enemy debuff caused damage or failed to advance");
-        {
-            auto &testSkills = const_cast<std::unordered_map<std::string, SkillData> &>(liveCtx.skillDB);
-            SkillData &sunder = testSkills.at("sunder");
-            const SkillData originalSunder = sunder;
-            struct RestoreSkill
-            {
-                SkillData &skill;
-                const SkillData original;
-                ~RestoreSkill() { skill = original; }
-            } restore{sunder, originalSunder};
-            sunder.targetAllEnemies = true;
-            sunder.neverMiss = true;
-            sunder.statuses.front().chance = 100;
-            liveCtx.grid = Grid(5, 5);
-            liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 2},
-                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{3, 0}, .team = 0},
-                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 0}, .team = 0}});
-            actor = liveCtx.session.getUnitPtrs()[0];
-            player = liveCtx.session.getUnitPtrs()[1];
-            Unit *secondPlayer = liveCtx.session.getUnitPtrs()[2];
-            const int playerHp = player->getCurrentHp();
-            const int secondPlayerHp = secondPlayer->getCurrentHp();
-            actor->exhaustMovement();
-            liveCtx.pendingActor = actor;
-            liveCtx.pendingResolution = BattleState::PendingResolution::EnemyAction;
-            liveCtx.turnState = BattleState::TurnState::WaitingForAnimation;
-            liveCtx.turnTimer = 0.f;
-            for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::ResolvingHits; ++i)
-                live.update(0.1f);
-            require(liveCtx.pendingResolution == BattleState::PendingResolution::ResolvingHits &&
-                        liveMenu.attackResolution.pendingSkillId() == "sunder" &&
-                        liveMenu.attackResolution.pendingAttack().targets().size() == 2,
-                    "live enemy did not select both targets for its global debuff");
-            for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::None; ++i)
-                live.update(0.1f);
-            require(player->hasStatus(StatusType::ArmorDown) && secondPlayer->hasStatus(StatusType::ArmorDown) &&
-                        player->getCurrentHp() == playerHp && secondPlayer->getCurrentHp() == secondPlayerHp &&
-                        actor->getCurrentMp() == 5 && liveCtx.session.getCurrentUnit() == player,
-                    "live global debuff did not resolve on both targets and advance once");
-            liveCtx.grid = Grid(5, 5);
-            liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 2},
-                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{3, 0}, .team = 0},
-                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{4, 0}, .team = 0}});
-            actor = liveCtx.session.getUnitPtrs()[0];
-            player = liveCtx.session.getUnitPtrs()[1];
-            secondPlayer = liveCtx.session.getUnitPtrs()[2];
-            actor->exhaustMovement();
-            liveCtx.pendingActor = actor;
-            liveCtx.pendingResolution = BattleState::PendingResolution::EnemyAction;
-            liveCtx.turnState = BattleState::TurnState::WaitingForAnimation;
-            liveCtx.turnTimer = 0.f;
-            for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::ResolvingHits; ++i)
-                live.update(0.1f);
-            require(liveCtx.pendingResolution == BattleState::PendingResolution::ResolvingHits,
-                    "live global debuff failed to begin before target invalidation");
-            liveCtx.session.applyKo(*secondPlayer);
-            for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::None; ++i)
-                live.update(0.1f);
-            require(player->hasStatus(StatusType::ArmorDown) && secondPlayer->isDead() &&
-                        !secondPlayer->hasStatus(StatusType::ArmorDown) && actor->getCurrentMp() == 5 &&
-                        liveCtx.session.getCurrentUnit() == player,
-                    "live global debuff affected a target that died during playback");
-            sunder.targetAllEnemies = false;
-            sunder.area = 1;
-            liveCtx.grid = Grid(5, 5);
-            liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 2},
-                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 0}, .team = 0},
-                                  UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 1}, .team = 0}});
-            actor = liveCtx.session.getUnitPtrs()[0];
-            player = liveCtx.session.getUnitPtrs()[1];
-            secondPlayer = liveCtx.session.getUnitPtrs()[2];
-            actor->exhaustMovement();
-            liveCtx.pendingActor = actor;
-            liveCtx.pendingResolution = BattleState::PendingResolution::EnemyAction;
-            liveCtx.turnState = BattleState::TurnState::WaitingForAnimation;
-            liveCtx.turnTimer = 0.f;
-            for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::ResolvingHits; ++i)
-                live.update(0.1f);
-            require(liveCtx.pendingResolution == BattleState::PendingResolution::ResolvingHits &&
-                        liveMenu.attackResolution.pendingSkillId() == "sunder" &&
-                        liveMenu.attackResolution.pendingAttack().targets().size() == 2,
-                    "live enemy did not select a safe area debuff");
-            for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::None; ++i)
-                live.update(0.1f);
-            require(player->hasStatus(StatusType::ArmorDown) && secondPlayer->hasStatus(StatusType::ArmorDown) &&
-                        player->getCurrentHp() == playerHp && secondPlayer->getCurrentHp() == secondPlayerHp &&
-                        actor->getCurrentMp() == 5 && liveCtx.session.getCurrentUnit() == player,
-                    "live area debuff did not resolve on both targets and advance once");
-        }
-        {
-            std::ifstream input("assets/units/soldier.json");
-            require(input.good(), "could not read KO fixture template");
-            nlohmann::json unit = nlohmann::json::parse(input);
-            unit["skills"] = nlohmann::json::array({"debug_oneshot"});
-            std::ofstream output(unitFile);
-            output << unit;
-            require(output.good(), "could not write KO fixture template");
-        }
-        liveCtx.session.init({UnitSpawn{.unitFilePath = unitFile.string(), .startPos = Vec2i{0, 0}, .team = 2},
-                              UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 0}, .team = 0}});
-        actor = liveCtx.session.getUnitPtrs()[0];
-        player = liveCtx.session.getUnitPtrs()[1];
-        liveCtx.pendingActor = actor;
-        liveCtx.pendingResolution = BattleState::PendingResolution::EnemyAction;
-        liveCtx.turnState = BattleState::TurnState::WaitingForAnimation;
-        liveCtx.turnTimer = 0.f;
-        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::ResolvingHits; ++i)
-            live.update(0.1f);
-        require(liveCtx.pendingResolution == BattleState::PendingResolution::ResolvingHits &&
-                    liveMenu.attackResolution.pendingSkillId() == "debug_oneshot",
-                "live enemy did not choose its KO-only skill");
-        for (int i = 0; i < 100 && liveCtx.pendingResolution != BattleState::PendingResolution::None; ++i)
-            live.update(0.1f);
-        require(player->isDead() && live.checkDefeat() &&
-                    actor->getMajorAction() == MajorAction::Skill,
-                "live enemy KO did not finish and trigger defeat");
+                "live enemy basic attack did not resolve and advance exactly once");
         live.onExit();
 
         PartyContext &party = PartyContext::instance();
@@ -3311,10 +2431,22 @@ namespace
         const Gear *ring = party.gearCatalog().findByKey("starter_ring");
         const Gear *boots = party.gearCatalog().findByKey("starter_boots");
         require(eventBeforeRewards, "victory event was emitted after rewards were finalized");
-        require(ring && boots && party.gold() == 400 && party.inventory().quantity(ring->id) == 1 &&
-                    party.inventory().quantity(boots->id) == 1 &&
-                    roster->level == 3 && roster->exp == 10 && roster->skillPoints == 2,
-                "battle victory failed to award gold, item, XP and level exactly once");
+        require(ring && boots, "battle reward gear was missing from the catalog");
+        const auto &pendingLoot = party.questLog().pendingRewards();
+        require(pendingLoot.size() == 2, "battle victory queued the wrong number of loot items");
+        require(pendingLoot[0] == "starter_boots" && pendingLoot[1] == "starter_ring",
+                "battle victory queued loot in the wrong order");
+        require(party.inventory().quantity(ring->id) == 0 &&
+                    party.inventory().quantity(boots->id) == 0,
+                "battle loot was added to inventory before being claimed");
+        require(party.gold() == 400, "battle victory did not award gold exactly once");
+        require(roster->level == 3 && roster->exp == 10 && roster->skillPoints == 2,
+                "battle victory did not award XP and level exactly once");
+        require(party.claimPendingLoot(0) && party.claimPendingLoot(0) &&
+                    party.questLog().pendingRewards().empty() &&
+                    party.inventory().quantity(ring->id) == 1 &&
+                    party.inventory().quantity(boots->id) == 1,
+                "battle loot was not individually claimable");
         victory.onExit();
 
         const int goldBeforeMissing = party.gold();
@@ -3569,6 +2701,250 @@ namespace
                 "historical battle save could not be loaded");
     }
 
+    void testBattleSaveIsConsumedBeforeResume()
+    {
+        namespace fs = std::filesystem;
+        const auto original = fs::current_path();
+        const auto directory = fs::temp_directory_path() /
+                               ("trpg-battle-save-" +
+                                std::to_string(std::chrono::steady_clock::now().time_since_epoch().count()));
+        require(fs::create_directory(directory), "could not create isolated battle save directory");
+        struct SaveFixture
+        {
+            fs::path directory;
+            fs::path original;
+            ~SaveFixture()
+            {
+                std::error_code error;
+                fs::current_path(original, error);
+                fs::remove(directory / "user.dat", error);
+                fs::remove(directory, error);
+            }
+        } saveFixture{directory, original};
+        fs::current_path(directory);
+
+        SaveManager &saves = SaveManager::instance();
+        saves.loadIndex();
+        CampaignSave campaign;
+        campaign.worldNodeId = 4;
+        const nlohmann::json battlePayload = {
+            {"schemaVersion", 1},
+            {"mapPath", "assets/maps/1v1_test.tmj"},
+            {"turnsElapsed", 3}};
+        require(saves.saveBattle(campaign, battlePayload), "could not create battle save");
+        const int slot = saves.battleSaveSlot();
+        require(slot >= 0, "battle save was not indexed");
+
+        CampaignSave loadedCampaign;
+        nlohmann::json loadedBattle;
+        require(saves.takeBattleSave(slot, loadedCampaign, loadedBattle),
+                "battle save could not be consumed for resume");
+        require(loadedCampaign.worldNodeId == campaign.worldNodeId &&
+                    loadedBattle == battlePayload && saves.battleSaveSlot() == -1,
+                "battle save was exposed without being durably consumed");
+        require(!saves.takeBattleSave(slot, loadedCampaign, loadedBattle),
+                "consumed battle save could be loaded again");
+    }
+
+    void testBattleSessionSnapshotRoundTrip()
+    {
+        BattleSession original;
+        original.init({
+            UnitSpawn{.unitFilePath = "assets/units/aria.json", .startPos = Vec2i{0, 0},
+                      .team = 0, .isCritical = true},
+            UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 0},
+                      .team = 2, .isBoss = true}});
+        Unit *player = original.getUnitPtrs().front();
+        player->setPosition(Vec2i{1, 1});
+        player->setFacing(IsoDirection::NorthEast);
+        player->setCurrentHp(17);
+        player->setCurrentMp(3);
+        player->spendMovePoints(2);
+        player->setMajorAction(MajorAction::Attack);
+        player->applyStatus(StatusType::Poison, 3, 4);
+        player->applyStatMod(StatKind::Attack, -2, 2);
+
+        BattleSession::Snapshot saved = original.snapshot();
+        BattleSession timelineSource;
+        timelineSource.init({
+            UnitSpawn{.unitFilePath = "assets/units/aria.json", .startPos = Vec2i{0, 0},
+                      .team = 0},
+            UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 0},
+                      .team = 2},
+            UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{3, 0},
+                      .team = 2}});
+        const BattleSession::Snapshot timelineSnapshot = timelineSource.snapshot();
+        TurnQueue validatedQueue;
+        std::vector<Unit *> unitPointers = timelineSource.getUnitPtrs();
+        require(validatedQueue.restore(unitPointers, timelineSnapshot.timeline),
+                "valid turn queue snapshot could not be restored");
+        const Unit *previousCurrentUnit = validatedQueue.getCurrentUnit();
+        std::vector<TurnQueue::SnapshotEntry> unsortedTimeline = timelineSnapshot.timeline;
+        require(unsortedTimeline.size() == 3, "battle queue snapshot did not include every unit");
+        unsortedTimeline[0].timeUntilTurn = 0.f;
+        unsortedTimeline[1].timeUntilTurn = 2.f;
+        unsortedTimeline[2].timeUntilTurn = 1.f;
+        require(!validatedQueue.restore(unitPointers, unsortedTimeline) &&
+                    validatedQueue.getCurrentUnit() == previousCurrentUnit,
+                "unsorted turn queue snapshot changed the active queue");
+        std::vector<TurnQueue::SnapshotEntry> nonzeroTimeline = timelineSnapshot.timeline;
+        for (auto &entry : nonzeroTimeline)
+            entry.timeUntilTurn += 1.f;
+        require(!validatedQueue.restore(unitPointers, nonzeroTimeline),
+                "unnormalized turn queue snapshot was accepted");
+
+        BattleSession resumed;
+        require(resumed.restore(saved), "battle session snapshot could not be restored");
+
+        const Unit *restored = resumed.getUnitPtrs().front();
+        require(resumed.getCurrentUnit() == restored &&
+                    restored->getPosition() == Vec2i{1, 1} &&
+                    restored->getFacing() == IsoDirection::NorthEast &&
+                    restored->getCurrentHp() == 17 && restored->getCurrentMp() == 3 &&
+                    restored->getMoveRangeLeft() == player->getMoveRangeLeft() &&
+                    restored->getMajorAction() == MajorAction::Attack &&
+                    restored->hasStatus(StatusType::Poison) &&
+                    restored->statusTurns(StatusType::Poison) == 3 &&
+                    restored->activeStatMod(StatKind::Attack) == -2 &&
+                    resumed.getPreview().front().unit == restored,
+                "battle session snapshot lost player turn state");
+
+        resumed.getUnitPtrs()[1]->kill();
+        resumed.checkResult();
+        require(resumed.getResult() == BattleResult::Victory,
+                "battle session snapshot lost boss victory metadata");
+
+        BattleSession resumedDefeat;
+        require(resumedDefeat.restore(saved), "battle session snapshot could not be restored for defeat check");
+        resumedDefeat.getUnitPtrs()[0]->kill();
+        resumedDefeat.checkResult();
+        require(resumedDefeat.getResult() == BattleResult::Defeat,
+                "battle session snapshot lost critical-unit defeat metadata");
+    }
+
+    void testBattleEventSnapshotPreservesProgress()
+    {
+        BattleDefinition battle;
+        battle.events = {
+            BattleEvent{.trigger = BattleTriggerType::OnTurnStart, .once = true,
+                        .actions = {BattleEventAction{.type = BattleActionType::GiveReward, .value = 1}}},
+            BattleEvent{.trigger = BattleTriggerType::OnTurnEnd, .minTurn = 3,
+                        .actions = {BattleEventAction{.type = BattleActionType::GiveReward, .value = 10}}}};
+        int rewards = 0;
+        const auto callbacks =
+            BattleEventSystem::Callbacks{.giveRewardXp = [&rewards](int xp) { rewards += xp; }};
+        BattleEventSystem original;
+        original.initialize(battle, callbacks);
+        original.setTurn(3);
+        original.emit(BattleTriggerType::OnTurnStart);
+        original.emit(BattleTriggerType::OnTurnEnd);
+
+        BattleEventSystem resumed;
+        resumed.initialize(battle, callbacks);
+        require(resumed.restore(original.snapshot()), "battle event snapshot could not be restored");
+        resumed.emit(BattleTriggerType::OnTurnStart);
+        require(rewards == 11, "battle event snapshot repeated or lost a fired event");
+    }
+
+    void testBattleMapSnapshotRoundTrip()
+    {
+        TileMapData mapData;
+        mapData.width = 2;
+        mapData.height = 1;
+        mapData.layers.emplace_back();
+        BattleMap original;
+        require(original.buildFrom(mapData), "snapshot map failed to build");
+        original.at(1, 0).height = 4;
+        original.at(1, 0).classFlags = 9u;
+        original.at(1, 0).impassable = true;
+
+        BattleMap resumed;
+        require(resumed.buildFrom(mapData), "resume map failed to build");
+        require(resumed.restore(original.snapshot()), "battle map snapshot could not be restored");
+        require(resumed.at(1, 0).height == 4 && resumed.at(1, 0).classFlags == 9u &&
+                    resumed.at(1, 0).impassable,
+                "battle map snapshot lost runtime tile state");
+    }
+
+    void testCombatRandomStateRoundTrip()
+    {
+        const std::string saved = CombatSystem::randomState();
+        const bool first = CombatSystem::chanceRoll(50);
+        require(CombatSystem::restoreRandomState(saved), "combat RNG state could not be restored");
+        require(CombatSystem::chanceRoll(50) == first, "combat RNG resumed from a different state");
+    }
+
+    void testBattleSaveSnapshotCodecRoundTrip()
+    {
+        BattleSession session;
+        session.init({
+            UnitSpawn{.unitFilePath = "assets/units/aria.json", .startPos = Vec2i{0, 0},
+                      .team = 0, .isCritical = true},
+            UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0},
+                      .team = 2, .isBoss = true}});
+        Unit *savedUnit = session.getUnitPtrs().front();
+        savedUnit->setCurrentHp(21);
+        const int expectedHp = savedUnit->getCurrentHp();
+
+        TileMapData mapData;
+        mapData.width = 2;
+        mapData.height = 1;
+        mapData.layers.emplace_back();
+        BattleMap map;
+        require(map.buildFrom(mapData), "snapshot codec map failed to build");
+        map.at(1, 0).impassable = true;
+
+        BattleDefinition definition;
+        definition.events = {
+            BattleEvent{.trigger = BattleTriggerType::OnTurnStart, .once = true}};
+        BattleEventSystem events;
+        events.initialize(definition, {});
+        events.setTurn(2);
+        events.emit(BattleTriggerType::OnTurnStart);
+
+        BattleSnapshot original;
+        original.mapPath = "assets/maps/1v1_test.tmj";
+        original.returnWorldNodeId = 7;
+        original.session = session.snapshot();
+        original.map = map.snapshot();
+        original.events = events.snapshot();
+        original.randomState = CombatSystem::randomState();
+        original.cursorPosition = Vec2i{1, 0};
+        original.cameraOffset = Vec2f{12.5f, 20.0f};
+        original.worldZoom = 1.25f;
+
+        const nlohmann::json encoded = BattleSaveCodec::encode(original);
+        BattleSnapshot restored;
+        require(BattleSaveCodec::decode(encoded, restored),
+                "battle save snapshot JSON could not be decoded");
+        BattleSession resumed;
+        require(resumed.restore(restored.session), "decoded battle session could not be restored");
+        BattleMap resumedMap;
+        require(resumedMap.buildFrom(mapData) && resumedMap.restore(restored.map),
+                "decoded battle map could not be restored");
+        BattleEventSystem resumedEvents;
+        resumedEvents.initialize(definition, {});
+        require(resumedEvents.restore(restored.events),
+                "decoded battle events could not be restored");
+        require(restored.mapPath == original.mapPath &&
+                    restored.returnWorldNodeId == original.returnWorldNodeId,
+                "battle save codec lost request metadata");
+        require(resumed.getUnitPtrs().front()->getCurrentHp() == expectedHp,
+                "battle save codec lost unit resources");
+        require(resumedMap.at(1, 0).impassable,
+                "battle save codec lost map state");
+        require(restored.events.turn == 2 &&
+                    restored.cursorPosition == Vec2i{1, 0} &&
+                    std::abs(restored.cameraOffset.x - 12.5f) < 0.001f &&
+                    std::abs(restored.worldZoom - 1.25f) < 0.001f,
+                "battle save codec lost event or presentation state");
+
+        nlohmann::json invalid = encoded;
+        invalid["session"]["units"][0]["majorAction"] = 99;
+        require(!BattleSaveCodec::decode(invalid, restored),
+                "battle save codec accepted an invalid unit action");
+    }
+
     void testBattleInspectionShowsLiveState()
     {
         require(SDL_Init(SDL_INIT_EVENTS), "SDL initialization failed");
@@ -3799,7 +3175,7 @@ int main(int argc, char **argv)
         }
         if (argc == 2 && std::string(argv[1]) == "--battle-integration")
         {
-            testEnemySkillPlayback();
+            testSharedSkillResolutionAndBattleRewards();
             return 0;
         }
         if (argc == 2 && std::string(argv[1]) == "--legacy-save")
@@ -3807,7 +3183,26 @@ int main(int argc, char **argv)
             testLegacySaveLoading();
             return 0;
         }
+        if (argc == 2 && std::string(argv[1]) == "--battle-save")
+        {
+            testBattleSaveIsConsumedBeforeResume();
+            testBattleSessionSnapshotRoundTrip();
+            testBattleEventSnapshotPreservesProgress();
+            testBattleMapSnapshotRoundTrip();
+            testCombatRandomStateRoundTrip();
+            testBattleSaveSnapshotCodecRoundTrip();
+            return 0;
+        }
+        if (argc == 2 && std::string(argv[1]) == "--loot-claim")
+        {
+            testDeferredRewardRoundTrip();
+            testInteractiveLootClaimTransactions();
+            testLootWindowAllowsReplacingAnUnequippedDuplicate();
+            return 0;
+        }
         testRepeat();
+        testStatusIndicatorCycle();
+        testConfirmDialogDefaults();
         testQuests();
         testBattleEventsResetOnInitialize();
         testLargeBattleKeepsUnitPointersValid();
@@ -3838,16 +3233,9 @@ int main(int argc, char **argv)
         testTurnFocusAndTargetTracking();
         testMovementCameraFollow();
         testAllEnemyTargets();
-        testEnemySelectsLegalAuthoredOffensiveSkill();
-        testEnemyAreaSkillAccountsForFriendlyFire();
+        testEnemyTurnCostReflectsActionsAndActualMovement();
+        testEnemyPlansBasicAttacksOnly();
         testEnemyTargetTieDoesNotDependOnUnitOrder();
-        testEnemyChoosesReachableSkillTarget();
-        testEnemyMovesOnlyFarEnoughToCast();
-        testEnemyHealsInjuredAllyWhenNoAttackIsAvailable();
-        testEnemyBuffsAllyWhenNoAttackIsAvailable();
-        testEnemyUsesSafeAreaHealing();
-        testEnemyUsesSafeGlobalHealing();
-        testEnemyDoesNotSpendMpOnEquivalentOverkill();
         testEnemyMovementTieUsesStableTileOrder();
         testWeightedMovementFindsCheapestRoute();
         testBattleInspectionShowsLiveState();

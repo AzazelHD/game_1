@@ -5,6 +5,7 @@
 
 #include <vector>
 #include <cstdint>
+#include <optional>
 
 // ── Forward declarations ────────────────────────────────────────────────
 class Renderer;
@@ -23,7 +24,14 @@ struct TileLayerData;
 class BattleRenderer
 {
 public:
+    struct StatusIndicator
+    {
+        char letter;
+        bool harmful;
+    };
+
     explicit BattleRenderer(Renderer *renderer);
+    static std::optional<StatusIndicator> statusIndicator(const Unit &unit, double elapsed, bool acting);
 
     // Draws the battle backdrop using map-specific configured gradient colors.
     // `size` is the world viewport size (the play field) the gradient fills.
@@ -99,6 +107,7 @@ public:
     std::vector<UnitRenderProxy> buildUnitRenderList(const std::vector<Unit *> &units) const;
 
 private:
+    void drawStatusIndicators(const BattleRendererContext &ctx, float s, float halfTW, float halfTH) const;
     std::vector<TileLayerRef> collectTileLayers(const BattleRendererContext &ctx) const;
     std::vector<std::uint8_t> buildSpawnGrid(const BattleRendererContext &ctx) const;
 

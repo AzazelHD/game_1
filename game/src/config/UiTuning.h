@@ -20,6 +20,8 @@ namespace Tuning
 
     namespace Camera
     {
+        enum class TargetOrder { NearestCaster, MapOrder };
+        constexpr TargetOrder kTargetOrder = TargetOrder::NearestCaster;
         // Dead zone: centred share of the play field the cursor may roam without
         // moving the camera. Margin per side = (1 - fraction) / 2. Higher = pans
         // later; lower = pans earlier. X and Y are independent.
@@ -40,6 +42,10 @@ namespace Tuning
 
         // Duration of the ease-in/ease-out pan to a selected target.
         constexpr float kTargetSelectionPanSeconds = 0.3f;
+        constexpr float kFocusSettlePixels = 6.0f;
+        constexpr float kFocusMinimumDelaySeconds = 0.1f;
+        constexpr float kCasterHoldSeconds = 0.5f;
+        constexpr float kTargetHoldSeconds = 0.2f;
         constexpr float kBattleIntroPauseSeconds = 0.2f;
         constexpr float kBattleIntroPanSeconds = 1.0f;
 

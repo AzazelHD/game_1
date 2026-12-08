@@ -332,6 +332,15 @@ void BattleMenuController::showSystemMenu()
 
     m_systemMenuItems = {std::move(firstItem)};
 
+    if (!deploying)
+    {
+        m_systemMenuItems.push_back(BattleMenuItem{
+            .label = "Save & Quit",
+            .enabled = m_owner.canSaveBattle(),
+            .onSelect = [this]()
+            { m_owner.saveAndQuitFromSystemMenu(); }});
+    }
+
     // The tutorial duel offers no way out. Abandoning it counts as a defeat and
     // drops the player back on the world map with the tutorial half-finished,
     // which is strictly worse than just playing the one-round fight. Testers

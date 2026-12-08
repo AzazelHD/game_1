@@ -553,12 +553,16 @@ public:
     bool saveBattle(const CampaignSave &campaign, const nlohmann::json &battlePayload);
 
     // Loads a battle save entry's campaign + battle payload. Does not
-    // consume the entry — call consumeBattleSave() only after the battle
-    // actually loads successfully.
+    // consume the entry. Use takeBattleSave() for player-initiated resumption.
     bool loadBattle(int slotIndex, CampaignSave &out, nlohmann::json &battleOut) const;
 
+    // Loads a battle payload into memory and durably removes its queue entry
+    // before returning it. A resumed battle can therefore never make the same
+    // save available again after a crash or interrupted reconstruction.
+    bool takeBattleSave(int slotIndex, CampaignSave &out, nlohmann::json &battleOut);
+
     // Removes a battle save entry from the queue (called after a battle
-    // load has successfully reconstructed the fight).
+    // save is explicitly discarded).
     bool consumeBattleSave(int slotIndex);
 
     // Returns the index of the battle save, or -1 if none exists.
@@ -861,6 +865,36 @@ inline bool SaveManager::loadBattle(int slotIndex, CampaignSave &out, nlohmann::
         }
     }
     return false;
+}
+
+inline bool SaveManager::takeBattleSave(int slotIndex, CampaignSave &out, nlohmann::json &battleOut)
+{
+    loadIndex();
+    if (!m_indexValid)
+        return false;
+
+    auto it = std::find_if(m_slots.begin(), m_slots.end(),
+                           [slotIndex](const SaveSlotInfo &info)
+                           { return info.slotIndex == slotIndex && info.kind == SaveKind::Battle; });
+    if (it == m_slots.end())
+        return false;
+
+    CampaignSave campaign;
+    nlohmann::json battle;
+    if (!battleFromJson(it->payload, campaign, battle))
+        return false;
+
+    const auto previousSlots = m_slots;
+    m_slots.erase(it);
+    if (!writeFile())
+    {
+        m_slots = previousSlots;
+        return false;
+    }
+
+    out = std::move(campaign);
+    battleOut = std::move(battle);
+    return true;
 }
 
 inline bool SaveManager::consumeBattleSave(int slotIndex)

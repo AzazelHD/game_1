@@ -64,6 +64,8 @@ struct BattleRequest
     // driven by contextual one-line tips and retried on defeat instead of
     // returning to the world map.
     bool tutorial = false;
+    std::string resumePayload;
+    bool resumedFromOneTimeSave = false;
 };
 
 // ─────────────────────────────────────────────────────────────────────────────
@@ -324,7 +326,8 @@ public:
                               Vec2i targetPos,
                               Unit *directTarget,
                               const SkillData *skill);
-    bool isGlobalTargetCameraReady();
+    bool isActionCameraReady();
+    void focusActionUnit(const Unit &unit);
 
     // Brief red flash for a refused cast (see m_invalidFlashTimer).
     // Public so HumanTurnController can trigger it when a locked tile turns out
@@ -340,6 +343,7 @@ public:
     void startBattleEnd(bool playerWon);
     void finishEnemyAction(bool deathAlreadyReported = false);
     void updatePendingBattleEnd();
+    bool restoreBattleSnapshot(const std::string &payload);
     bool checkVictory() const;
     bool checkDefeat() const;
 
@@ -351,6 +355,8 @@ public:
     // actually pushed, so callers can hold back work until it is dismissed.
     bool maybeShowTutorialTip(TutorialTip tip);
     void quitFromSystemMenu();
+    bool canSaveBattle() const;
+    void saveAndQuitFromSystemMenu();
 
 private:
     // True only while a player-team unit (team 0) holds the front of the turn
@@ -436,6 +442,7 @@ private:
     HumanTurnPhase m_humanTurnPhase = HumanTurnPhase::FreeCursor;
     bool m_battleTutorialPending = true;
     float m_deploymentElapsed = 0.0f;
+    double m_statusIndicatorTime = 0.0;
     // Tutorial-duel one-shot tip guards, reset in onEnter so a retry replays
     // them. m_tutorialQuitRequested lets the system menu escape the retry
     // loop (see quitFromSystemMenu()).
@@ -464,6 +471,7 @@ private:
     PendingResolution m_pendingResolution = PendingResolution::None;
     Unit *m_pendingActor = nullptr;
     Unit *m_pendingTarget = nullptr;
+    std::optional<CombatResult> m_pendingEnemyAttack;
     int m_pendingEnemyAliveBefore = 0;
     std::string m_pendingActionLabel;
     std::string m_topBattleText;

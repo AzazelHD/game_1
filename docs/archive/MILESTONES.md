@@ -1,9 +1,10 @@
 # Milestone records - M2 to M5 + tutorial duel
 
-Moved out of `TODO.md` (2026-10-19) so the to-do list holds live work only.
-The shipped work itself is dated in `CHANGELOG.md`; the unchecked items below are
-verification steps that are still owed and are tracked from `TODO.md` ->
-**Verification & Regression**.
+Moved out of [`TODO`](../project/TODO.md) (2026-10-19) so the to-do list holds
+live work only. The shipped work itself is dated in
+[`CHANGELOG`](../project/CHANGELOG.md); the unchecked items below are
+verification steps that are still owed and are tracked in
+[`TODO`](../project/TODO.md) under **Verification & Regression**.
 
 ## M2 — Quest Spine (shipped, pending verification)
 

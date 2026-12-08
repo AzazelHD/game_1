@@ -1,8 +1,12 @@
 # Unit Progression System – Design Document
 
 **Status:** M4/M5 slices shipped — skill points, unlocks, skill levels, status
-effects, buffs and skill power scaling are live. Promotion classes and
-passive/reaction skills are **deferred** (`../../AGENTS.md` §10).
+effects, buffs and skill power scaling are live. The classless shared skill
+pool, aptitude/nature systems, promotions, and passive/reaction skills below
+remain proposals; questions 1–5 direct the game to retain its current
+class-restricted progression and not add those systems. See
+[`DECISIONS`](../decisions/DECISIONS.md) before treating this document as
+approved design.
 
 ## Philosophy
 

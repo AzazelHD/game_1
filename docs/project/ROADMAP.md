@@ -6,7 +6,7 @@ Deliver a stable tactical RPG vertical slice on top of the shared engine while k
 
 ## Current Vertical Slice Status
 
-The core path is implemented in code (status 2026-10-19; what shipped and when
+The core path is implemented in code (status 2026-12-07; what shipped and when
 is in `CHANGELOG.md`):
 
 - App boot and scene flow (`BootState` -> `MainMenuState` -> `IntroState` (New Game tutorial duel) -> `WorldMapState` -> `BattleState` -> `ResultState`)
@@ -17,48 +17,54 @@ is in `CHANGELOG.md`):
 - Tactical UI stack (action, skill, system, inspect, confirm, unit panel, damage preview)
 - Campaign economy, quests, town services, roster/skill progression, and
   campaign save/load including the world-map position
+- One-time battle save/resume from the title screen, plus interactive
+  post-battle and quest loot claiming
 - Persisted graphics/audio settings and a game-side SDL mixer backend
 - Battle rendering split into world logical pass and native UI/effects pass
 
 These are implemented systems, not a claim that the full playthrough has been
-recently verified. Manual gameplay and visual checks remain in `TODO.md`.
+recently verified. Manual gameplay and visual checks remain in
+[`TODO`](TODO.md) and [`MANUAL_TESTS`](../qa/MANUAL_TESTS.md).
 
 ## Where the rest went
 
 This file used to duplicate the module map, engineering rules, deferred list and doc
 index. Those now have single homes:
 
-- Module ownership / battle flow / render pipeline: `ARCHITECTURE.md`
-- Agent rules, deferred ("do NOT build") list, doc index: `../AGENTS.md`
-- Live work items and verification: `TODO.md`, `archive/MILESTONES.md`
-- What shipped, when: `CHANGELOG.md`
+- Module ownership / battle flow / render pipeline:
+  [`ARCHITECTURE`](../architecture/ARCHITECTURE.md)
+- Agent rules and documentation index: [`AGENTS.md`](../../AGENTS.md) and
+  [`docs/README.md`](../README.md)
+- Live work items and verification: [`TODO`](TODO.md),
+  [`MILESTONES`](../archive/MILESTONES.md)
+- What shipped, when: [`CHANGELOG`](CHANGELOG.md)
 
 ## Roadmap — Remaining Work (living plan)
 
 The priorities below distinguish gaps in the playable loop from optional
-design choices and content. True hard no-go items live in
-`../AGENTS.md` §10 (monster/Undead recruits, races beyond Human/Elf/Elin).
+design choices and content. User direction and unresolved implementation
+conflicts are recorded in
+[`DECISIONS`](../decisions/DECISIONS.md).
 
 ### Current core priorities
 
 1. **Reliability and save fidelity** — complete the current manual regression
-   checklist, add focused automated coverage for battle flow and persistence,
-   and validate campaign load, quest rewards, and victory/defeat end to end.
-   Campaign saves include the world node; battle save/load functions exist but
-   are not wired into a player-facing battle save/resume flow. Decide whether
-   that flow is needed for the intended slice.
-2. **Readable turn economy** — the floating combat HUD now shows a turn-order
-   preview estimated at full move+action cost. Check its presentation in-game and balance
-   speed, move/action/wait weights, and AI behavior. In particular, enemies
-   currently exhaust movement even when they remain still; decide whether that
-   should incur a movement cost rather than a wait cost.
-3. **Enemy tactical depth** — the animated battle and autoplay paths plan and cast authored
-   offensive and supportive skills. Finish
-   interactive verification, unsupported mixed effects and encounter balance.
-4. **Battle items decision** — equipment/inventory and shop transactions exist,
-   but the battle action menu has no consumable-item action. Decide whether it
-   belongs in the core loop; if it does, design item effects, targeting,
-   action cost, and inventory persistence.
+   checklist and validate campaign load, quest rewards, and victory/defeat
+   end to end. Campaign saves include the world node. The title-screen battle
+   resume flow consumes its save before restoring and prevents another save
+   during that resumed battle; automated snapshot/consumption coverage passes.
+   Manual play verification remains open.
+2. **Readable turn economy** — the floating combat HUD shows a turn-order
+   preview estimated at full move+action cost. Its readability remains
+   unverified in-game. `TurnQueue` charges an action-only turn when an enemy
+   attacks without moving and a wait when it does neither; preserve that rule
+   from the answer to question 8.
+3. **Enemy action scope** — current enemy AI plans basic attacks or waits, as
+   required by question 6. Enemy skill planning remains deferred; generic skill
+   resolution is not an approval to add it to AI.
+4. **Battle consumables** — no battle-item action is implemented. The answer
+   to question 7 defers consumable use for now and asks that future items reuse
+   the shared action, targeting, and turn-cost model.
 5. **Enough encounters and progression to validate the loop** — expand and
    balance enemy archetypes, maps, objectives, skills and rewards, and verify
    progression across a complete campaign path. Passive/reaction skills and
@@ -72,6 +78,8 @@ design choices and content. True hard no-go items live in
   are also implemented.
 - **Item drops** — **(M1 — shipped 2026-09-12)** per-battle drop tables via
   `BattleRewards.items` (gear keys resolved by `GearCatalog::findByKey`).
+  Battle and quest rewards now remain queued until each item is claimed,
+  replaced for an unequipped item, or discarded in the world-map loot window.
   More drop item variety can come with new catalog content.
 - **Battle reward summary screen** — **(M1 — shipped 2026-09-12)** victory
   overlay now lists gold / XP / level-ups / drops.
@@ -95,8 +103,10 @@ design choices and content. True hard no-go items live in
 - **Save fidelity** — **(M1 gold portion — shipped 2026-09-12; format v2)** and
   **(M2 quest portion — shipped 2026-09-13; format v3)**: gold, roster
   equipment, inventory, EXP persist; the campaign save now also persists quest
-  state (`questLog`) and world-map position. Future meta-systems will need
-  their own persistence; battle save/resume is not yet a player-facing flow.
+  state (`questLog`) and world-map position. Battle save/resume is wired into
+  the title-screen load flow and is one-time-use; manual interruption and
+  resume verification remains open. Future meta-systems will need their own
+  persistence.
 
 ### Category B — Progression & combat depth
 
@@ -109,7 +119,8 @@ design choices and content. True hard no-go items live in
   progression level; enemies without progression fight at authored power),
   and the real active skills now level to 3 (costs 1/1/2 pts). Remaining:
   passive/reaction combat effects and the promotion class tree. The victory
-  screen lists level-ups. (`design/UNIT_PROGRESSION.md` is the design source.)
+  screen lists level-ups. ([`UNIT_PROGRESSION`](../design/UNIT_PROGRESSION.md)
+  is a proposal, not current direction.)
 - **Status effect pipeline** — **(M5 slice 1 shipped 2026-09-15)**
   `StatusType`/`ActiveStatus`/`StatusEffectApply` model, `Unit` apply/tick
   (DoT stacking, turn locks, sleep-breaks-on-damage), skill JSON `statuses`
@@ -126,7 +137,8 @@ design choices and content. True hard no-go items live in
   `boss_arena` map, Bandit Chief boss + Raider reinforcements, `KillBoss`
   victory rule, turn-gated one-shot wave events (`BattleEvent.minTurn`/`once`),
   `EnemyDefinition.level` honoured via `UnitSpawn.level`. Remaining: more
-  maps, interactive enemy-skill verification, balance pass.
+  maps and balance pass. Enemy-skill code exists but conflicts with question 6;
+  see the current core priorities above.
 - **Skill meta** — passive/reaction effects and multi-cast chains remain design
   choices; active skill equip/learning and some status riders already exist.
 
@@ -161,7 +173,8 @@ design choices and content. True hard no-go items live in
    (poison/burn/stun/sleep DoT + turn locks + skill riders, slice 1),
    buffs/debuffs as statuses (slice 2), skill power scaling per level
    (slice 3), boss battle + scripted waves + enemy leveling (slice 4).
-   Remaining work: more content, enemy skill verification, balance.
+   Remaining work: more content and balance. Enemy skills remain deferred by
+   the current decision; enemy AI uses basic attacks only.
 6. **M6 — Presentation/platform**: sprites, VFX, audio, onboarding polish.
 
 Presentation work can proceed alongside the core priorities above.

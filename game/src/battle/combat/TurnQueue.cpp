@@ -3,6 +3,8 @@
 
 #include <algorithm>
 #include <cassert>
+#include <cmath>
+#include <unordered_set>
 
 // ---------------------------------------------------------------------------
 // helpers
@@ -134,6 +136,45 @@ void TurnQueue::advance(float timeCost)
 const std::vector<TurnEntry> &TurnQueue::getPreview() const
 {
     return m_preview;
+}
+
+std::vector<TurnQueue::SnapshotEntry> TurnQueue::snapshot(const std::vector<Unit *> &units) const
+{
+    std::vector<SnapshotEntry> result;
+    result.reserve(m_timeline.size());
+    for (const TurnEntry &entry : m_timeline)
+    {
+        const auto unit = std::find(units.begin(), units.end(), entry.unit);
+        assert(unit != units.end());
+        if (unit == units.end())
+            return {};
+        result.push_back({static_cast<std::size_t>(std::distance(units.begin(), unit)),
+                          entry.timeUntilTurn});
+    }
+    return result;
+}
+
+bool TurnQueue::restore(const std::vector<Unit *> &units, const std::vector<SnapshotEntry> &timeline)
+{
+    if (!timeline.empty() && timeline.front().timeUntilTurn != 0.0f)
+        return false;
+
+    std::unordered_set<std::size_t> seen;
+    std::vector<TurnEntry> restored;
+    restored.reserve(timeline.size());
+    for (std::size_t i = 0; i < timeline.size(); ++i)
+    {
+        const SnapshotEntry &entry = timeline[i];
+        if (entry.unitIndex >= units.size() || !std::isfinite(entry.timeUntilTurn) ||
+            entry.timeUntilTurn < 0.0f || !seen.insert(entry.unitIndex).second)
+            return false;
+        if (i > 0 && entry.timeUntilTurn < timeline[i - 1].timeUntilTurn)
+            return false;
+        restored.push_back({units[entry.unitIndex], entry.timeUntilTurn});
+    }
+    m_timeline = std::move(restored);
+    rebuildPreview();
+    return true;
 }
 
 // ---------------------------------------------------------------------------

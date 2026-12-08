@@ -1,18 +1,17 @@
 # Game audit and implementation guide
 
-This is a handoff for a future implementation session. It describes the
-current code, risks to verify, and dependency-ordered proposals for the major
-remaining work. The user has explicitly requested milestones A, B and C,
-including enemy skills. Other features that [`AGENTS.md`](AGENTS.md) marks
-deferred still require explicit approval. Proposed names and defaults below
-are recommendations, not existing interfaces or approved game rules.
+This guide describes current code, risks to verify, and dependency-ordered
+proposals for future work. The answers in
+[`DECISIONS`](../decisions/DECISIONS.md) supersede older proposals here:
+enemy AI is limited to basic attacks and waiting, battle resume is a stated
+requirement, and proposals are not approved interfaces or game rules.
 
 ## 1. Starting point and constraints
 
-Read, in order: [`AGENTS.md`](AGENTS.md),
-[`docs/ARCHITECTURE.md`](docs/ARCHITECTURE.md),
-[`docs/ROADMAP.md`](docs/ROADMAP.md), this file, the applicable design
-document, and [`QUESTIONS.md`](QUESTIONS.md). The implementation and current
+Read, in order: [`AGENTS.md`](../../AGENTS.md),
+[`../architecture/ARCHITECTURE.md`](../architecture/ARCHITECTURE.md),
+[`../project/ROADMAP.md`](../project/ROADMAP.md), this file, the applicable design
+document, and [`DECISIONS`](../decisions/DECISIONS.md). The implementation and current
 assets are authoritative about current behavior; a design document is not
 proof that its aspirational features already exist.
 
@@ -29,7 +28,8 @@ proof that its aspirational features already exist.
   success. Preserve source, changes and local files you did not create.
 - Do not implement extra races, monster recruits, promotion trees, passives,
   reactions, multi-casts or a gamepad backend without explicit approval; see
-  `AGENTS.md` section 10. Enemy skills were explicitly requested for milestone C.
+  [`AGENTS.md`](../../AGENTS.md) and [`DECISIONS`](../decisions/DECISIONS.md).
+  Enemy AI follows the current basic-attack-only answer to question 6.
 - User previously declined a turn-order preview as a current priority. Do not
   treat the stale roadmap entry as an instruction to build it.
 
@@ -37,17 +37,19 @@ proof that its aspirational features already exist.
 
 The battle loop, movement, basic attacks, player skills and statuses, campaign
 quests, inventory and gear, shop, recruitment, save/load, skill-point spending,
-and active-skill equipping all have implementations. Progression is therefore
+and active-skill equipping all have implementations. Enemy AI uses basic
+attacks and waits; the shared skill-resolution pipeline remains separate from
+enemy planning. Progression is therefore
 **not** a blank-slate feature. `SkillProgression` currently has class-specific
 eligibility, active equip limits and a mixture of one- and three-level skills.
 The current active-skill costs include `1, 1, 2`; the older classless design
 specifies five levels and a shared pool. Decide which model is wanted before
 migrating.
 
-`AudioManager` already supplies an SDL mixer backend and cached audio loading;
-the missing work is authored sound/music assets and semantic cue integration.
-Some documentation still calls an audio backend or skill power scaling missing.
-Reconcile those statements when editing their owning docs.
+`AudioManager` supplies an SDL mixer backend and cached audio loading. The
+current code has no gameplay/UI call sites for `playEffect` or `playMusic`, so
+authored assets and semantic cue integration remain outstanding; the backend
+itself is implemented.
 
 ## 2. Audit findings and immediate safety work
 
@@ -57,7 +59,7 @@ experienced in game. Items 1, 2, 3 and 6 describe the pre-implementation
 baseline; see the in-progress status under milestone A for changes since then.
 
 1. **Campaign load can partially mutate state before failing.**
-   [`PartyContext::applyCampaign`](game/src/systems/PartyContext.cpp) applies
+   [`PartyContext::applyCampaign`](../../game/src/systems/PartyContext.cpp) applies
    roster, gold and party, clears inventory, then can reject invalid inventory.
    Loading is available from the world map as well as the main menu; inspected
    failure paths do not display an error. A temporary automated reproducer
@@ -70,40 +72,40 @@ baseline; see the in-progress status under milestone A for changes since then.
    complete load as one logical operation. Failure must preserve the old state
    and report the reason.
 2. **A full inventory can consume gold without delivering a shop purchase.**
-   [`ShopRoom`](game/src/scenes/rooms/ShopRoom.cpp) spends gold and ignores
+   [`ShopRoom`](../../game/src/scenes/rooms/ShopRoom.cpp) spends gold and ignores
    `Inventory::add`'s result. Test an inventory at capacity with sufficient
    gold. A rejected purchase must leave both gold and stock/inventory
    unchanged and visibly explain the failure. A normal purchase must debit
    once and add exactly one item.
 3. **A quest item reward can be lost when inventory is full.**
-   [`QuestLog`](game/src/systems/QuestLog.cpp) completes a quest and
-   [`PartyContext`](game/src/systems/PartyContext.cpp) ignores failed item
+   [`QuestLog`](../../game/src/systems/QuestLog.cpp) completes a quest and
+   [`PartyContext`](../../game/src/systems/PartyContext.cpp) ignores failed item
    additions. This is a code-path finding; it has not been demonstrated with
    a currently available quest and a naturally full inventory. Do not choose
    overflow behavior silently: resolve question 10.
    Test the capacity boundary, save/load, retries and repeated completion so
    gold and items are neither lost nor duplicated.
 4. **Portrait rendering performs repeated texture loads.**
-   [`UnitPortrait`](game/src/ui/UnitPortrait.cpp) loads and destroys portrait
+   [`UnitPortrait`](../../game/src/ui/UnitPortrait.cpp) loads and destroys portrait
    textures during rendering. Confirm impact with a profiler and several
    visible portraits. Reuse a renderer-owned or scene-owned cache with clear
    lifetime and invalidation; release textures before their renderer dies.
    Test repeated renders and missing assets, including a renderer recreation.
 5. **Resolution persistence may depend on the display's available modes.**
-   [`SettingsManager`](game/src/data/SettingsManager.cpp) stores an index
+   [`SettingsManager`](../../game/src/data/SettingsManager.cpp) stores an index
    into a list that can change with the primary display. Index 5 can mean
    3440x1440 on one display and 3840x2160 on another. An executable portability
    test needs a display-options injection seam; the current singleton detects
    the real display directly. Persist width/height and migrate older index
    saves with a documented, visible fallback when a mode is unavailable.
 6. **An interrupted/failed save can damage the save file.**
-   [`SaveManager`](game/src/data/SaveManager.h) modifies the slot queue before
+   [`SaveManager`](../../game/src/data/SaveManager.h) modifies the slot queue before
    writing and writes by truncating `user.dat` directly. Test failed writes
    and interrupted replacement in a temporary directory. Write a complete
    replacement, verify it, then use an appropriate atomic replacement strategy;
    preserve the previous file and in-memory slot list when writing fails.
 7. **Weighted movement used to omit or overprice reachable routes.**
-   [`MovementRange`](game/src/battle/map/MovementRange.cpp) now uses a
+   [`MovementRange`](../../game/src/battle/map/MovementRange.cpp) now uses a
    least-cost search. A regression verifies the cheapest cost, a destination
    previously omitted, and the corresponding `Pathfinder` cost on one weighted
    grid. Broader movement/animation integration remains to be verified.
@@ -114,19 +116,19 @@ baseline; see the in-progress status under milestone A for changes since then.
    content; test misspelled values without changing intentional defaults for
    omitted optional fields.
 9. **Template abilities bypass the equipped-skill list.**
-   [`Unit::importRosterProgression`](game/src/battle/unit/Unit.cpp) appends
+   [`Unit::importRosterProgression`](../../game/src/battle/unit/Unit.cpp) appends
    equipped skills to template skills instead of replacing them; an empty
    equipped list can still leave template skills available. This conflicts
    with one UI description, but may be intended innate-ability behavior.
    Resolve question 3 before changing it.
-10. **Confirmation default is ambiguous.**
-    [`ConfirmWindow`](game/src/ui/windows/ConfirmWindow.cpp) initially focuses
-    Cancel, while a comment says Confirm was intended. This affects purchase,
-    hiring and quest confirmations. Cancel may be a deliberate safe default;
-    resolve question 14 before changing it. Test the first Enter and
-    directional navigation through the real modal event path.
+10. **Confirmation defaults follow action consequences.**
+    Question 14 is implemented through an explicit choice on each
+    [`ConfirmWindow`](../../game/src/ui/windows/ConfirmWindow.h): destructive or
+    costly actions default to Cancel, while starting battle and saving settings
+    default to Confirm. The SDL-driven regression verifies the first Accept
+    press through the real modal input path.
 11. **Renderer resources may outlive SDL shutdown.**
-    The engine [`App` destructor](../engine/src/engine/core/App.cpp) calls
+    The engine [`App` destructor](../../../engine/src/engine/core/App.cpp) calls
     `SDL_Quit` in its destructor body, before member-owned scene and window
     destructors run. Those destructors can own textures and renderer resources.
     The ordering is source-confirmed; an actual crash or visible failure has
@@ -240,7 +242,7 @@ void testWeightedMovementRange()
 The right-first path reaches the junction at cost 4; the down-first path
 reaches it at cost 2 and the destination at cost 3. A correct cost-ordered
 search must update a tile when a cheaper path is found. Check
-[`Pathfinder`](game/src/battle/map/Pathfinder.cpp), animation paths, occupancy
+[`Pathfinder`](../../game/src/battle/map/Pathfinder.cpp), animation paths, occupancy
 and actual cost deduction too: fixing highlighting alone is insufficient.
 
 ## 3. Verification workflow
@@ -268,7 +270,7 @@ For each behavioral change:
    success-shaped fallback.
 4. Exercise the actual UI/campaign if applicable; report manual checks
    separately from automated results. Existing camera/inspection checks are
-   in [`TEST.md`](TEST.md).
+   in [`MANUAL_TESTS.md`](../qa/MANUAL_TESTS.md).
 5. Update the relevant schema, architecture, changelog, and TODO when behavior
    or data changes. Avoid marking manual QA complete without performing it.
 
@@ -278,7 +280,8 @@ For each behavioral change:
 includes headless battle victory/reward/save-load coverage and partial enemy
 skills, including healing and safe empty area centers. Statements below
 describing those as entirely absent are historical baseline descriptions;
-see `CONTINUE_TOMORROW.md` for current verified status and remaining gaps.
+see the [dated handoff](../archive/handoffs/2026-12-06-implementation-handoff.md)
+for that checkpoint's reported status and remaining gaps.
 
 **Goal:** No failed load, purchase, or reward can silently destroy campaign
 state. This is the recommended prerequisite for deeper progression.
@@ -295,14 +298,15 @@ fails against the stale shared engine installation. Power-loss durability is
 not yet verified. An isolated campaign test covers victory/defeat, quest
 completion, gating, partial reward delivery and save/load, and invalid world
 nodes are rejected. Battle reward integration, broader legacy compatibility and
-interactive UI still need the checks below. Milestones B and C are in progress,
-including partial enemy skill planning and playback.
+interactive UI still need the checks below. Progression code exists; enemy
+skill planning and playback also exist, but conflict with the answer to
+question 6 and have not received interactive verification.
 
 ### A1. Atomic campaign load
 
 1. Inspect `CampaignSave` and `SaveManager` in
-   [`SaveManager.h`](game/src/data/SaveManager.h), the exact state owned by
-   [`PartyContext`](game/src/systems/PartyContext.h), and all load callers.
+   [`SaveManager.h`](../../game/src/data/SaveManager.h), the exact state owned by
+   [`PartyContext`](../../game/src/systems/PartyContext.h), and all load callers.
    Map every mutation currently performed by `applyCampaign`.
 2. Add a test with distinguishable original roster, party, inventory, gold,
    quest state and world node. Attempt a load with an invalid inventory item
@@ -361,8 +365,8 @@ equipped slots, levels, unspent points and unit identity on migration.
 ### B1. Establish and test the current contract
 
 1. Trace `RosterUnit` and `RosterSystem`,
-   [`SkillProgression`](game/src/battle/unit/SkillProgression.h),
-   [`SkillProgressionWindow`](game/src/ui/windows/SkillProgressionWindow.cpp),
+   [`SkillProgression`](../../game/src/battle/unit/SkillProgression.h),
+   [`SkillProgressionWindow`](../../game/src/ui/windows/SkillProgressionWindow.cpp),
    battle unit creation/import, and `SaveManager` in both directions. Record
    current templates' granted skills and exactly how an empty equipped set is
    handled before proposing a migration.
@@ -428,44 +432,14 @@ resolution. Reactions need explicit trigger ordering, recursion/chain limits,
 dead-unit rules, cost rules and deterministic tests. Add save migration and
 UI only after those semantics are specified.
 
-## 6. Milestone C: enemy tactical skills
+## 6. Enemy tactical skills — deferred
 
-**Gate:** Explicit permission and question 6. Current enemies use basic
-attacks; the existence of enemy skill IDs does not mean they cast them.
-
-1. Trace [`EnemyAI`](game/src/ai/EnemyAI.cpp),
-   [`EnemyTurnController`](game/src/battle/controllers/EnemyTurnController.cpp),
-   player targeting in
-   [`PendingAttackController`](game/src/battle/combat/PendingAttackController.cpp)
-   and resolution in
-   [`AttackResolutionController`](game/src/battle/controllers/AttackResolutionController.cpp).
-   Current `EnemyAI::planTurn` creates `EnemyTurnPlan`;
-   `BattleState` executes movement and calls `EnemyAI::resolveAttack`, then
-   applies damage through `BattleSession`. Player skills currently resolve via
-   `AttackResolutionController`; enemies do not already use that entry point.
-   Document the full plan -> move -> action -> wait lifecycle before extending
-   it.
-2. Represent a planned action as a typed choice with the skill ID, legal cast
-   center/target and movement destination. Never store pointers into temporary
-   candidate lists. Keep an explicit basic-attack/no-action fallback.
-3. Generate candidates using the same real movement costs, height, line of
-   sight, range, global target rules, occupancy and available MP as the
-   player's corresponding action. Never commit MP or a major action during
-   candidate evaluation.
-4. Score candidates deterministically: consider useful damage, healing, status
-   effects, affected allies/enemies and position. Exact weights and friendly-fire
-   policy require approval. Define stable tie-breaks so tests are repeatable.
-5. At execution time revalidate the destination, target, caster state and MP;
-   use the existing attack/skill resolution and animation pipeline so effects,
-   deaths, events, camera and costs are applied once. If a candidate became
-   invalid, choose a legal fallback rather than silently casting.
-6. Tests: in-range attack vs skill; out-of-range movement then cast;
-   insufficient MP; dead/invalid target; height/LOS blockers; area containing
-   allies; heal versus damage; global target rules; no valid target; MP and
-   major-action cost exactly once; turn progression; preview/result parity.
-7. Add one authored encounter only after rules pass; run player/enemy movement,
-   cast, hit/death animation, victory and defeat in-game. Keep behavior
-   deterministic enough to reproduce a reported problem.
+The current answer to question 6 limits enemy AI to basic attacks and waiting.
+[`EnemyAI`](../../game/src/ai/EnemyAI.cpp) follows that rule; shared skill
+resolution remains available to player combat but is not called by enemy AI.
+Do not restore enemy skill planning or playback without a new user decision.
+Historical proposals are retained below for context, not as implementation
+requirements.
 
 ## 7. Milestone D: battle consumables, if wanted
 
@@ -507,9 +481,13 @@ defeat/retry persistence first.
    the existing `AudioManager::playEffect` / `playMusic`. Check missing assets,
    mute/volume settings, scene transition lifetimes and device failure.
 
-## 9. Optional battle save/resume
+## 9. Required battle save/resume flow
 
-Only if question 9 requires it: choose stable save boundaries first. Inventory,
+Question 9 answers yes: a one-time battle resume is intended. SaveManager has
+payload helpers, but no player-facing flow calls them yet. The points below
+remain implementation requirements, not evidence that the feature exists.
+
+Choose stable save boundaries first. Inventory,
 roster, RNG if relevant, map identity, unit identity/HP/MP/status/position,
 turn queue order and timing, objective/event progress, spawned units and
 current actor must all round-trip. Do not serialize raw pointers, renderer
@@ -583,7 +561,7 @@ and obtain approval before modifying saves or availability.
 
 ### 11.2 Map the existing end-to-end path
 
-1. A persistent `RosterUnit` in `game/src/systems/RosterSystem.h` owns
+1. A persistent `RosterUnit` in `../../game/src/systems/RosterSystem.h` owns
    `instanceId`, level, EXP, `skillPoints` and `SkillProgression`.
    `instanceId`, not a vector index or unit name, identifies the unit.
 2. `SkillProgression.cpp` owns the static `kSkills` definitions, eligibility,
@@ -703,33 +681,32 @@ all old legitimate builds remain intact, player-facing descriptions match
 combat, every failure leaves the prior state unchanged, tests pass in Debug and
 Release, and manual UI/save checks are reported separately.
 
-## 12. Detailed third major feature: enemy tactical skills
+## 12. Legacy enemy tactical skills proposal — superseded
 
-This expands milestone C. Enemy skill casting was deferred in `AGENTS.md`
-section 10, but the user explicitly requested milestone C. The enemy skill
-list already exists on authored unit data.
+The notes below record an earlier request to add enemy skills. They are not
+current implementation status or authorization: enemy AI currently uses basic
+attacks only. Use [DECISIONS](../decisions/DECISIONS.md),
+[ARCHITECTURE](../architecture/ARCHITECTURE.md), and current source for status.
+The historical proposal's baseline and progress claims below are not current.
 
-**In progress:** the live enemy turn has an experimental offensive skill
-selector and shares player skill playback. Selection tests pass, but full
-turn-resolution, event, camera and interactive coverage is still outstanding.
-The detailed baseline and acceptance steps below remain useful; see
-`CONTINUE_TOMORROW.md` for current limitations and the next work.
+### 12.1 Historical proposed first scope
 
-### 12.1 Intended first playable scope
-
-Recommend deterministic choice among: basic attack, one authored offensive
+The earlier proposal recommended deterministic choice among: basic attack, one authored offensive
 skill, move then action, or no legal action. Once this works, add supportive
 and multi-target evaluation as separate, tested slices rather than promising
 every effect at once. Enemies use their own authored `skillIds`, real MP and
 the same range/height/LOS rules as the player. Current enemies do not have
-roster skill levels, so authored base power is the existing behavior.
+roster skill levels, so authored base power is the existing behavior. Recheck
+these claims against current code before reusing this proposal.
 
-Keep the current policy of exhausting enemy movement even when staying still
-unless question 8 is decided; changing its turn cost is independent work.
+Question 8 has since been answered: only actual movement incurs movement cost;
+an attack from the current tile costs only the action, and a unit with no useful
+action may wait without movement cost. The `TurnQueue` code uses action-only
+and wait costs for those cases.
 Do not grant AI access to all progression skills, add enemy-only effects, or
 make battle results depend on preview random rolls.
 
-**Critical existing constraints:**
+**Previous implementation assumptions (historical, not a current code audit):**
 
 - `EnemyAI::planTurn` selects one hostile target and moves toward it; it
   stores a `Unit*` and destination. `BattleState` drives the walk and later
@@ -748,7 +725,9 @@ make battle results depend on preview random rolls.
   actual movement commit and animation with nonuniform costs before relying on
   weighted routes for AI planning. A Manhattan estimate is not proof of reachability.
 
-### 12.2 Proposal for boundaries and data flow
+### 12.2 Possible future architecture proposal
+
+Re-audit the current implementation before applying these suggestions.
 
 1. Introduce a small game-owned action description containing action kind
    (basic/skill/wait), stable skill ID where applicable, destination tile,
@@ -788,7 +767,11 @@ make battle results depend on preview random rolls.
    defeat, multi-target death and interrupted animation don't duplicate
    events, MP charges or turns.
 
-### 12.3 Implementation checkpoints and tests
+### 12.3 Historical implementation checkpoints — not a current backlog
+
+The following checklist predates the current basic-only enemy behavior and
+describes hypothetical future work. Revisit it only if the user changes the
+current decision, then re-audit the code and requirements.
 
 **E1 — establish the reference behavior**
 
@@ -856,6 +839,8 @@ make battle results depend on preview random rolls.
 
 **Acceptance:** player behavior remains equivalent, AI casts only legal
 authored actions and pays exactly once, deterministic tests pass, actual UI and
-animations are manually checked, and `docs/ARCHITECTURE.md`,
-`docs/DATA_SCHEMAS.md`, `docs/ROADMAP.md`, `docs/TODO.md` and
-`docs/CHANGELOG.md` reflect only verified completed behavior.
+animations are manually checked, and
+[`ARCHITECTURE`](../architecture/ARCHITECTURE.md),
+[`DATA_SCHEMAS`](../reference/DATA_SCHEMAS.md),
+[`ROADMAP`](../project/ROADMAP.md), [`TODO`](../project/TODO.md) and
+[`CHANGELOG`](../project/CHANGELOG.md) reflect only verified completed behavior.

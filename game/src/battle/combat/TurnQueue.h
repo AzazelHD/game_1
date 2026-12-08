@@ -1,4 +1,5 @@
 #pragma once
+#include <cstddef>
 #include <vector>
 
 class Unit;
@@ -34,6 +35,12 @@ struct TurnEntry
 class TurnQueue
 {
 public:
+    struct SnapshotEntry
+    {
+        std::size_t unitIndex = 0;
+        float timeUntilTurn = 0.0f;
+    };
+
     // Each cost is its own dedicated number (not summed from the others).
     // Order cheapest → most expensive:  wait < move < action == defend < move+action.
     // Dividing by speed is what makes turn frequency proportional to speed:
@@ -106,6 +113,9 @@ public:
     // Index 0 is always the current unit (same as getCurrentUnit()).
     // Only valid to read between turns, never mid-turn.
     const std::vector<TurnEntry> &getPreview() const;
+
+    std::vector<SnapshotEntry> snapshot(const std::vector<Unit *> &units) const;
+    bool restore(const std::vector<Unit *> &units, const std::vector<SnapshotEntry> &timeline);
 
 private:
     // Simulate the next PREVIEW_SIZE turns from the current timeline

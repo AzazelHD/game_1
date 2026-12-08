@@ -10,6 +10,7 @@
 #include "scenes/MainMenuState.h"
 
 #include <memory>
+#include <stdexcept>
 
 BootState::BootState(StateMachine<Scene> &sm, Renderer *renderer)
     : m_sm(sm), m_renderer(renderer)
@@ -20,7 +21,14 @@ void BootState::onEnter()
 {
     // Every font role is loaded once, here, at boot. Every state consumes
     // FontManager::instance().get(role) from here on — no per-state loading.
-    FontManager::instance().loadAll(m_renderer);
+    const FontConfiguration fontConfiguration{{
+        {"assets/fonts/PixeloidSans.ttf", 24.0f},
+        {"assets/fonts/PixeloidSans.ttf", 32.0f},
+        {"assets/fonts/PixeloidSans.ttf", 72.0f},
+        {"assets/fonts/PixeloidSans.ttf", 40.0f},
+    }};
+    if (!FontManager::instance().loadAll(m_renderer, fontConfiguration))
+        throw std::runtime_error("Failed to load the required game font roles");
 
     // The Window's initial size/border were already set from settings.json
     // once, before this scene existed (see App's WindowConfigFactory in

@@ -98,16 +98,18 @@ Parsed by `SkillLoader` into `SkillData`.
   including the caster and allies. Do not set both global flags.
   Global skills ignore range, height, line of sight and `area`, skip tile
   selection, and go directly to confirmation. With no valid targets the skill
-  is refused. Q/E cycles previews and playback starts with the focused target.
+  is refused. Q/E cycles previews; playback follows the stable target list.
 - `mpCost` (int, default: `0`)
 - `castOncePerArea` (bool, default: `false`)
 - `effectPerTarget` (bool, default: `true`) — visual/animation pacing:
   - `true` (default): the skill's effect animation plays on **each** target,
-    interleaved with that target's consequence (the camera snaps target-to-target).
+    interleaved with that target's consequence (the camera eases to each target).
   - `false`: the effect blooms **once** over the threat tile (`area` blast
     center / caster), then consequences are applied per target. Pair with
     `castOncePerArea` or a single-target forwards skill for the once-bloom look.
     Example: `"effectPerTarget": false` with `area: 1` (fireball-style).
+    Target text remains sequential for both styles; simultaneous text is a
+    possible future presentation option.
 - `effectTypes` (array of string enums, default: `["damage"]`)
   - supported values map to: `damage`, `heal`, `buff`, `debuff`, `ko`
   - A skill may declare several; `ko` is fatal and takes precedence over
@@ -170,8 +172,10 @@ stays combat-only). The isolated `SkillProgression` catalog owns eligibility,
 point costs, learning, and equip limits for the **active** skills table; battle
 units import the roster's learned/equipped actives via
 `Unit::importRosterProgression` (which grafts equipped actives' IDs onto the
-unit's combat skill list). Passive/reaction skills and per-level power scaling
-are deferred to a later milestone.
+unit's combat skill list). Active skill power scaling is implemented through
+`powerPerLevel`; passive and reaction effects remain deferred. The progression
+design documents are proposals and do not override the user's current direction
+to retain class restrictions and the existing skill model.
 
 ### Example
 
@@ -206,8 +210,9 @@ Currently authored in C++ (not external JSON yet).
 - player and enemy composition
 - objectives, rewards (`BattleRewards`: `xp` per-unit victory XP on top of
   `GameConstants::BATTLE_VICTORY_XP`, `gold` granted once to the campaign on
-  victory, `items` = gear catalog keys granted one copy each to the shared
-  inventory on victory, resolved via `GearCatalog::findByKey`)
+  victory, `items` = gear catalog keys queued as one-item loot offers on
+  victory, resolved via `GearCatalog::findByKey` and claimed separately on the
+  world map)
 - `enemies[]` — each `EnemyDefinition{id, templatePath, level, team}`; `level`
   is honoured for non-roster spawns (`UnitSpawn.level` → `Unit::growToLevel`)
 - trigger-action events — `BattleEvent{trigger, minTurn, once, actions[]}`:
@@ -421,23 +426,40 @@ integers representable by `int`; roster IDs must leave room for the next ID.
 A legacy roster entry without a saved class requires its unit template to be
 readable; the loader does not guess the class.
 
-The optional `questLog.pendingRewards` array stores gear catalog keys for
-quest or battle rewards that could not be delivered. Missing means no pending
-rewards for older saves. Invalid entries reject the campaign load. Once space
-is available, rewards are delivered on the world map or after selling an item;
-unknown keys remain pending and are logged rather than discarded.
+The optional `questLog.pendingRewards` array stores every unclaimed gear key
+from quest and battle rewards. Missing means no pending rewards for older saves.
+Invalid entries reject the campaign load. The world-map loot window offers each
+item separately: claim it if there is capacity, replace one unequipped item if
+the inventory is full, or discard the offered loot. Existing items are never
+discarded automatically. Unknown keys remain visible as unclaimable offers
+until discarded.
 The optional `questLog.pendingGold` array stores positive, `int`-representable
 battle gold rewards that could not fit in the purse. Missing means no pending
 gold; malformed amounts reject the load. Each batch remains pending until it
-fits and is then delivered once, alongside any claimable item rewards.
+fits and is then delivered once when world-map control returns.
 The optional `questLog.pendingXp` array holds objects with nonnegative
 `rosterId` and positive `amount` integer fields. Battle XP that cannot fit
 the unit's progression remains queued in order for that roster member and is
-retried when pending rewards are claimed. Quest XP earned while earlier XP is
+retried when world-map control returns. Quest XP earned while earlier XP is
 pending is appended to that member's queue rather than bypassing it. Missing
 means no pending XP.
 Invalid entries reject the load; rewards for absent roster members remain
 pending rather than being discarded.
+
+### One-time battle saves
+
+A battle save stores the campaign payload plus the versioned battle snapshot
+encoded by `BattleSaveCodec`. The snapshot includes the live battle state needed
+to resume (including units, turn order, objective/map/event state and RNG
+state). The game offers the save only at stable player-control points; saving
+returns to the title screen. Before a selected battle save is restored,
+`SaveManager::takeBattleSave()` durably removes it from the save queue. A
+resumed battle carries the one-time restriction and cannot be saved again.
+Malformed or incompatible snapshots are rejected before restore. See
+[BattleSaveCodec](../../game/src/data/BattleSaveCodec.h) and
+[SaveManager](../../game/src/data/SaveManager.h) for the versioned payload and
+consumption contract.
+
 Still at `formatVersion` 4, the campaign payload also carries the two
 first-time-tip flags `controlsTutorialShown` and `battleControlsTutorialShown`
 (booleans). They are campaign-lifetime, so `PartyContext::applyCampaign`

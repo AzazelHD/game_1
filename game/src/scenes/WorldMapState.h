@@ -15,6 +15,7 @@
 #include <vector>
 
 class ButtonMenuWindow;
+class LootClaimWindow;
 class Renderer;
 
 class WorldMapState final : public Scene
@@ -75,6 +76,7 @@ private:
     void playNodeEvent(int index);
     void requestBattleAtNode(int nodeId);
     void completeQuestObjectives(int nodeId, bool victorious);
+    void openLootClaim();
     void processUIEvents();
     void showNodeInfo(int nodeId);
     void openSaveList();
@@ -131,6 +133,7 @@ private:
 
     ButtonMenuWindow *m_worldMapMenu = nullptr;
     ButtonMenuWindow *m_saveListWindow = nullptr;
+    LootClaimWindow *m_lootClaimWindow = nullptr;
     std::vector<int> m_saveListSlotIndexes;
     int m_pendingDeleteSlotIndex = -1;
 };
