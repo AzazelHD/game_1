@@ -62,7 +62,10 @@ void HumanTurnController::handleActiveTurn(const Input &input)
                         m_state.battleMenu().openUnitInspectMenu(hovered); // anyone else — ally, neutral, or enemy
                 }
                 else
+                {
                     ctx.cursor.setPosition(active->getPosition());
+                    m_state.focusActionUnit(*active);
+                }
             }
         }
     }
@@ -84,13 +87,15 @@ void HumanTurnController::handleActiveTurn(const Input &input)
             ctx.moveStartPointsLeft = active->getMoveRangeLeft();
 
             ctx.phase = BattleState::HumanTurnPhase::ActionMenu;
-            m_state.beginUnitWalk(active, dest, false,
+            m_state.requestHumanWalk(active, dest,
                                   [this, active]()
                                   { m_state.openBattleMenu(m_state.canActiveUnitMove(), !active->hasActed(), true, KeyCode::Accept); });
         }
         else if (input.isKeyPressed(KeyCode::Back, false))
         {
             ctx.phase = BattleState::HumanTurnPhase::ActionMenu;
+            ctx.cursor.setPosition(active->getPosition());
+            m_state.focusActionUnit(*active);
             m_state.openBattleMenu(m_state.canActiveUnitMove(), !active->hasActed(), true, KeyCode::Back);
         }
     }

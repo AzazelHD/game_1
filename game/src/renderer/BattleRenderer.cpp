@@ -8,6 +8,7 @@
 #include "engine/renderer/Camera.h"
 #include "config/GameConstants.h"
 #include "renderer/BattleRenderer.h"
+#include "renderer/BattleWorldProjection.h"
 #include "battle/map/BattleMap.h"
 #include "battle/combat/SkillEffects.h"
 #include "battle/unit/Unit.h"
@@ -225,7 +226,7 @@ void BattleRenderer::drawStatusIndicators(const BattleRendererContext &ctx, floa
         const std::string letter(1, indicator->letter);
         const Vec2f textSize = m_renderer->measureText(font, letter);
         const float bubbleRadius = std::max(textSize.x, textSize.y) * 0.5f + 3.0f * s;
-        const Vec2f bubble{anchor.x, anchor.y - height * halfTH - halfTH - 6.0f * s -
+        const Vec2f bubble{anchor.x, anchor.y - height * halfTH - halfTH - battleworld::kUnitFloatOffset * s -
                                          halfTW * 0.6f - bubbleRadius - 4.0f * s};
         m_renderer->setBlendMode(Renderer::BlendMode::Blend);
         m_renderer->setDrawColor(Color{35, 35, 45, 255});
@@ -365,7 +366,7 @@ void BattleRenderer::drawUnitAt(int row, int col, float ax, float ay,
     const GameTile &gt = battleMap.at(col, row);
 
     const float elev = static_cast<float>(gt.height) * halfTH;
-    const float floatOffset = 6.0f * s;
+    const float floatOffset = battleworld::kUnitFloatOffset * s;
     const float cx = ax;
     const float cy = ay - elev - halfTH - floatOffset;
     float radius = halfTW * 0.6f;
@@ -400,7 +401,7 @@ void BattleRenderer::drawAnimatingUnit(const BattleRendererContext &ctx,
 
     const float elev = ctx.movementAnimation->getVisualHeight() * halfTH;
 
-    const float floatOffset = 6.0f * s;
+    const float floatOffset = battleworld::kUnitFloatOffset * s;
     const float cx = ax;
     const float cy = ay - elev - halfTH - floatOffset;
     const float radius = halfTW * 0.6f;
@@ -439,7 +440,7 @@ void BattleRenderer::drawFacingPickerAt(int row, int col, float ax, float ay,
 
     const GameTile &gt = battleMap.at(col, row);
     const float elev = static_cast<float>(gt.height) * halfTH;
-    const float floatOffset = 6.0f * s;
+    const float floatOffset = battleworld::kUnitFloatOffset * s;
     const float cy = ay - elev - halfTH - floatOffset;
     const float radius = halfTW * 0.6f;
 

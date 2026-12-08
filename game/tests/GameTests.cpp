@@ -23,6 +23,7 @@
 #include "systems/PartyContext.h"
 #include "ai/EnemyAI.h"
 #include "battle/systems/MovementCommitSystem.h"
+#include "battle/controllers/MovementAnimationController.h"
 #include "scenes/BattleState.h"
 #include "engine/core/App.h"
 #include "engine/input/Input.h"
@@ -1175,6 +1176,25 @@ namespace
                 "redirected target pan did not reach the new target");
     }
 
+    void testLongTargetPanDuration()
+    {
+        Camera camera;
+        const Vec2f view{640.f, 360.f};
+        camera.setTileSize(64, 32);
+        camera.setMapSize(100, 100);
+        camera.setViewportSize(view);
+        camera.setMapBoundsMargin(Vec2f{0.f, 0.f});
+        BattleCameraController controller;
+        BattleCameraController::Context ctx;
+        ctx.tileSize = Vec2f{64.f, 32.f};
+        ctx.cursorTile = Vec2i{50, 50};
+        controller.frameCursor(camera, view, ctx);
+        ctx.centerOnIso = Vec2f{1000.f, 1600.f};
+        controller.update(0.4f, camera, view, ctx);
+        require(controller.isCenteredOn(camera, view, *ctx.centerOnIso),
+                "long target pan exceeded the intended duration");
+    }
+
     void testSmallMapCamera()
     {
         Camera camera;
@@ -1192,8 +1212,8 @@ namespace
         ctx.centerOnIso = Vec2f{0.f, 128.f};
         for (int i = 0; i < 120; ++i)
             controller.update(1.f / 60.f, camera, view, ctx);
-        require(std::abs(camera.getOffset().x - (ctx.centerOnIso->x - view.x * 0.5f)) < 1.f &&
-                    std::abs(camera.getOffset().y - (ctx.centerOnIso->y - view.y * 0.5f)) < 1.f,
+        require(std::abs(camera.getOffset().x + 320.f) < 1.f &&
+                    std::abs(camera.getOffset().y + 52.f) < 1.f,
                 "target focus did not center on a fitting map");
         require(controller.isCenteredOn(camera, view, *ctx.centerOnIso),
                 "fitting map cannot finish target playback");
@@ -1206,11 +1226,35 @@ namespace
                 "canceling focus restored an old view instead of the current dead zone");
         ctx.followMovement = true;
         ctx.followTile = Vec2f{4.f, 4.f};
-        controller.update(1.f / 60.f, camera, view, ctx);
+        for (int i = 0; i < 120; ++i)
+            controller.update(1.f / 60.f, camera, view, ctx);
         const Vec2f screen = camera.tileToScreen(ctx.followTile);
         require(std::abs(screen.x - view.x * 0.5f) < 1.f &&
-                    std::abs(screen.y - view.y * 0.5f) < 1.f,
-                "movement was not centered on a fitting map");
+                    std::abs(screen.y - (view.y * 0.5f + 22.f)) < 1.f,
+                "movement follow did not center on a fitting map");
+    }
+
+    void testCameraFocusCentersOnSmallMap()
+    {
+        Camera camera;
+        const Vec2f view{640.f, 360.f};
+        camera.setTileSize(64, 32);
+        camera.setMapSize(5, 5);
+        camera.setViewportSize(view);
+        camera.setMapBoundsMargin(Vec2f{0.f, 0.f});
+        camera.clampToBounds(Camera::SmallMapFit::Frame);
+        BattleCameraController controller;
+        BattleCameraController::Context ctx;
+        ctx.tileSize = Vec2f{64.f, 32.f};
+        ctx.cursorTile = Vec2i{0, 0};
+        ctx.centerOnIso = Vec2f{0.f, 0.f};
+        for (int i = 0; i < 120; ++i)
+            controller.update(1.f / 60.f, camera, view, ctx);
+        require(std::abs(camera.getOffset().x + 320.f) < 0.01f &&
+                    std::abs(camera.getOffset().y + 180.f) < 0.01f,
+                "focus did not center the target on a fitting map");
+        require(controller.isCenteredOn(camera, view, *ctx.centerOnIso),
+                "clamped focus could not settle");
     }
 
     void testCameraWithOneFittingAxis()
@@ -1235,7 +1279,7 @@ namespace
         require(std::abs(camera.getOffset().x - initial.x) > 10.f,
                 "overflowing axis did not focus");
         require(std::abs(camera.getOffset().y - (ctx.centerOnIso->y - view.y * 0.5f)) < 1.f,
-                "fitting axis did not center during target focus");
+                "target focus did not center on the fitting axis");
         require(controller.isCenteredOn(camera, view, *ctx.centerOnIso),
                 "fitting axis blocked target playback");
     }
@@ -1260,10 +1304,9 @@ namespace
                 "turn focus did not move on a newly fitting axis");
         for (int i = 0; i < 180; ++i)
             controller.update(1.f / 60.f, camera, camera.getViewportSize(), ctx);
-        const Vec2f screen = camera.tileToScreen(ctx.cursorTile);
-        require(std::abs(screen.x - 320.f) < 1.f &&
-                    std::abs(screen.y - 180.f) < 1.f,
-                "turn focus failed to center the actor on a fitting map");
+        require(std::abs(camera.getOffset().x + 320.f) < 1.f &&
+                    std::abs(camera.getOffset().y + 138.f) < 1.f,
+                "turn focus failed to center the unit after resizing");
     }
 
     void testBattleIntroTimingAndCamera()
@@ -1288,7 +1331,7 @@ namespace
                 "battle intro banner did not appear when the pan began");
         controller.updateBattleIntro(0.991f, camera);
         const Vec2f screen = camera.tileToScreen(Vec2i{50, 50});
-        require(std::abs(screen.x - 320.f) < 0.01f && std::abs(screen.y - 180.f) < 0.01f,
+        require(std::abs(screen.x - 320.f) < 0.01f && std::abs(screen.y - 202.f) < 0.01f,
                 "battle intro pan did not reach the first unit before the banner ended");
         require(controller.isBattleIntroActive() && !controller.isBattleIntroBannerVisible(),
                 "battle intro did not remain locked for the final pause");
@@ -1317,8 +1360,8 @@ namespace
         smallIntro.updateBattleIntro(1.21f, smallCamera);
         const Vec2f corner = smallCamera.tileToScreen(Vec2i{0, 0});
         require(std::abs(corner.x - view.x * 0.5f) < 0.01f &&
-                    std::abs(corner.y - view.y * 0.5f) < 0.01f,
-                "battle intro did not center a first actor at a small-map corner");
+                    std::abs(corner.y - (view.y * 0.5f + 22.f)) < 0.01f,
+                "battle intro did not center an actor on a fitting map");
     }
 
     void testBattleIntroViewportChange()
@@ -1339,12 +1382,12 @@ namespace
                 "resizing during the battle intro snapped the camera");
         controller.updateBattleIntro(0.51f, camera);
         const Vec2f screen = camera.tileToScreen(Vec2i{50, 50});
-        require(std::abs(screen.x - 400.f) < 0.01f && std::abs(screen.y - 225.f) < 0.01f,
+        require(std::abs(screen.x - 400.f) < 0.01f && std::abs(screen.y - 247.f) < 0.01f,
                 "battle intro kept a stale target after the viewport changed");
         camera.setViewportSize(Vec2f{900.f, 500.f});
         controller.updateBattleIntro(0.f, camera);
         const Vec2f resizedScreen = camera.tileToScreen(Vec2i{50, 50});
-        require(std::abs(resizedScreen.x - 450.f) < 0.01f && std::abs(resizedScreen.y - 250.f) < 0.01f,
+        require(std::abs(resizedScreen.x - 450.f) < 0.01f && std::abs(resizedScreen.y - 272.f) < 0.01f,
                 "resizing during the settled pause left a stale intro target");
         const Vec2f settled = camera.getOffset();
         controller.updateBattleIntro(0.2f, camera);
@@ -1405,6 +1448,31 @@ namespace
                 "cursor inside dead zone moved the camera");
     }
 
+    void testCameraFocusIsSticky()
+    {
+        Camera camera;
+        const Vec2f view{640.f, 360.f};
+        camera.setTileSize(64, 32);
+        camera.setMapSize(100, 100);
+        camera.setViewportSize(view);
+        camera.setMapBoundsMargin(Vec2f{0.f, 0.f});
+        BattleCameraController controller;
+        BattleCameraController::Context ctx;
+        ctx.tileSize = Vec2f{64.f, 32.f};
+        ctx.cursorTile = Vec2i{50, 50};
+        controller.frameCursor(camera, view, ctx);
+        ctx.cursorTile = Vec2i{55, 50};
+        ctx.centerOnIso = Vec2f{160.f, 1680.f};
+        for (int i = 0; i < 120; ++i)
+            controller.update(1.f / 60.f, camera, view, ctx);
+        const Vec2f focused = camera.getOffset();
+        ctx.centerOnIso.reset();
+        for (int i = 0; i < 120; ++i)
+            controller.update(1.f / 60.f, camera, view, ctx);
+        require(camera.getOffset() == focused,
+                "camera returned to a previous view after focus ended");
+    }
+
     void testTurnFocusAndTargetTracking()
     {
         Camera camera;
@@ -1425,7 +1493,7 @@ namespace
         require(y > view.y * 0.5f + 1.f, "turn focus snapped rather than panned");
         for (int i = 0; i < 180; ++i)
             controller.update(1.f / 60.f, camera, view, ctx);
-        require(std::abs(camera.tileToScreen(ctx.cursorTile).y - view.y * 0.5f) < 1.f,
+        require(std::abs(camera.tileToScreen(ctx.cursorTile).y - (view.y * 0.5f + 22.f)) < 1.f,
                 "turn focus did not settle");
 
         controller.startTurnFocus(Vec2i{70, 70}, 0);
@@ -1487,10 +1555,10 @@ namespace
             ctx.followHeight = static_cast<float>(i) * 0.05f;
             controller.update(1.f / 60.f, camera, view, ctx);
             Vec2f screen = camera.tileToScreen(ctx.followTile);
-            screen.y -= ctx.followHeight * 16.f * camera.getZoom() * camera.getRenderScale();
-            require(std::abs(screen.x - view.x * 0.5f) < 1.f &&
-                        std::abs(screen.y - view.y * 0.5f) < 1.f,
-                    "camera did not follow moving unit on both axes");
+            screen.y -= (ctx.followHeight * 16.f + 22.f) * camera.getZoom() * camera.getRenderScale();
+            require(std::abs(screen.x - view.x * 0.5f) < 25.f &&
+                        std::abs(screen.y - view.y * 0.5f) < 25.f,
+                    "camera did not smoothly follow moving unit");
         }
 
         ctx.followMovement = false;
@@ -1506,10 +1574,38 @@ namespace
         ctx.followTile = Vec2f{0.f, 0.f};
         for (int i = 0; i < 180; ++i)
             controller.update(1.f / 60.f, camera, view, ctx);
-        const Vec2f edge = camera.tileToScreen(ctx.followTile);
-        require(std::abs(edge.x - view.x * 0.5f) < 1.f &&
-                    std::abs(edge.y - view.y * 0.5f) < 1.f,
-                "movement follow did not center at the map edge");
+        require(std::abs(camera.getOffset().x + view.x * 0.5f) < 1.f &&
+                    std::abs(camera.getOffset().y) < 1.f,
+                "movement follow did not respect the map edge");
+    }
+
+    void testMovementCameraSmoothsElevationMoreThanHorizontal()
+    {
+        Camera camera;
+        const Vec2f view{640.f, 360.f};
+        camera.setTileSize(64, 32);
+        camera.setMapSize(100, 100);
+        camera.setViewportSize(view);
+        camera.setMapBoundsMargin(Vec2f{0.f, 0.f});
+        BattleCameraController controller;
+        BattleCameraController::Context ctx;
+        ctx.tileSize = Vec2f{64.f, 32.f};
+        ctx.cursorTile = Vec2i{50, 50};
+        controller.frameCursor(camera, view, ctx);
+        ctx.followMovement = true;
+        ctx.followTile = Vec2f{50.f, 50.f};
+        for (int i = 0; i < 120; ++i)
+            controller.update(1.f / 60.f, camera, view, ctx);
+        const Vec2f before = camera.getOffset();
+        ctx.followTile = Vec2f{51.f, 49.f};
+        controller.update(1.f / 60.f, camera, view, ctx);
+        const float horizontal = camera.getOffset().x - before.x;
+        ctx.followTile = Vec2f{50.f, 50.f};
+        ctx.followHeight = 4.f;
+        controller.update(1.f / 60.f, camera, view, ctx);
+        const float vertical = before.y - camera.getOffset().y;
+        require(horizontal > 0.f && vertical > 0.f && vertical < horizontal,
+                "movement follow did not smooth elevation more than horizontal motion");
     }
 
     void testAllEnemyTargets()
@@ -1542,22 +1638,26 @@ namespace
                       {&caster, &ally, &enemy, &dead, &enemy2, nullptr});
         require(pending.targets().size() == 2 && pending.focusedTarget() == &enemy,
                 "all-enemy target filtering failed");
+        const auto overview = pending.cameraTarget(map, 64, 32);
+        require(overview && std::abs(overview->x - 32.f) < 0.01f &&
+                    std::abs(overview->y - 74.f) < 0.01f,
+                "target-all overview did not center the projected target bounds");
         require(pending.tiles().count(enemy2.getPosition()) == 1, "distant enemy not highlighted");
         const auto center = pending.focusedTargetCenter(map, 64, 32);
         require(center && std::abs(center->x - 64.f) < 0.01f &&
-                    std::abs(center->y - 32.f) < 0.01f,
+                    std::abs(center->y - 10.f) < 0.01f,
                 "camera focus did not use the selected enemy");
         pending.cycleFocus(1);
         require(pending.focusedTarget() == &enemy2, "enemy focus did not cycle");
         const auto nextCenter = pending.focusedTargetCenter(map, 64, 32);
         require(nextCenter && std::abs(nextCenter->x) < 0.01f &&
-                    std::abs(nextCenter->y - 160.f) < 0.01f,
+                    std::abs(nextCenter->y - 138.f) < 0.01f,
                 "camera focus did not follow the elevated selected enemy");
         pending.cycleFocus(1);
         require(pending.focusedTarget() == &enemy, "enemy focus did not wrap");
         pending.begin(&caster, enemy2.getPosition(), &enemy2, &skill, RangeRule{}, grid, map,
                       {&caster, &enemy, &enemy2});
-        require(pending.focusedTarget() == &enemy2, "selected enemy was not focused");
+        require(pending.focusedTarget() == &enemy, "target-all did not start with the nearest enemy");
         pending.begin(&caster, Vec2i{0, 0}, nullptr, &skill, RangeRule{}, grid, map, {&caster, &ally, &dead});
         require(pending.empty(), "all-enemy cast accepted without living enemies");
         require(!pending.focusedTargetCenter(map, 64, 32), "empty targets have a center");
@@ -1566,7 +1666,7 @@ namespace
         require(all.targetAllUnits && !all.targetAllEnemies, "all-units skill was not loaded");
         pending.begin(&caster, Vec2i{0, 0}, nullptr, &all, RangeRule{}, grid, map,
                       {&caster, &ally, &enemy, &dead, &enemy2, nullptr});
-        require(pending.targets().size() == 4 && pending.targets().front() == &enemy &&
+        require(pending.targets().size() == 4 && pending.targets().front() == &caster &&
                     pending.tiles().count(enemy2.getPosition()) == 1,
                 "all-units targeting missed caster, allies or distant elevated enemies");
 
@@ -1577,17 +1677,21 @@ namespace
         pending.begin(&caster, Vec2i{1, 0}, nullptr, &areaSkill, areaRule, grid, map,
                       {&enemy, &ally});
         require(pending.targets().size() == 2, "area skill missed nearby units");
+        const auto areaOverview = pending.cameraTarget(map, 64, 32);
+        require(areaOverview && std::abs(areaOverview->x - 32.f) < 0.01f &&
+                    std::abs(areaOverview->y - 16.f) < 0.01f,
+                "area targeting did not start at the aim tile");
         require(pending.focusedTarget() == &ally, "unit on area aim tile was not first");
         pending.cycleFocus(1);
         const auto areaCenter = pending.focusedTargetCenter(map, 64, 32);
         require(areaCenter && std::abs(areaCenter->x - 64.f) < 0.01f &&
-                    std::abs(areaCenter->y - 32.f) < 0.01f,
+                    std::abs(areaCenter->y - 10.f) < 0.01f,
                 "area skill camera did not follow selected target");
         pending.cycleFocus(1);
         require(pending.focusedTarget() == &ally, "area target cycle did not wrap");
         pending.begin(&caster, Vec2i{1, 1}, nullptr, &areaSkill, areaRule, grid, map,
                       {&ally, &enemy});
-        require(pending.focusedTarget() == &enemy, "empty area aim did not prioritize an enemy");
+        require(pending.focusedTarget() == &ally, "empty area aim did not prioritize the nearest unit");
     }
 
 
@@ -1773,6 +1877,20 @@ namespace
                 "movement commit accepted a path exceeding the remaining budget");
 
         StateMachine<Scene> machine;
+        {
+            BattleState pendingState(machine, nullptr, BattleRequest{}, {});
+            auto pending = pendingState.makeHumanTurnContext();
+            pending.grid = grid;
+            pending.battleMap = map;
+            pending.session.init({UnitSpawn{.unitFilePath = "assets/units/soldier.json",
+                                            .startPos = Vec2i{0, 0}}});
+            Unit *pendingUnit = pending.session.getUnitPtrs().front();
+            pending.grid.getTile(Vec2i{0, 0}).occupied = true;
+            pendingState.requestHumanWalk(pendingUnit, Vec2i{3, 1}, []() {});
+            require(pendingUnit->getPosition() == Vec2i{0, 0} &&
+                        !pendingState.movementAnimation().isAnimating(),
+                    "player walk started before the camera could focus");
+        }
         BattleState state(machine, nullptr, BattleRequest{}, {});
         auto context = state.makeHumanTurnContext();
         context.grid = grid;
@@ -1849,6 +1967,30 @@ namespace
         require(moving->getPosition() == Vec2i{0, 0} && moving->getMoveRangeLeft() == beforeBlocked &&
                     context.grid.getTile(Vec2i{0, 0}).occupied && completions == 4 && !animation.isAnimating(),
                 "movement committed a destination occupied after preview");
+    }
+
+    void testMovementHopClearsLedgeWithoutCameraArc()
+    {
+        UnitData data{};
+        data.race = Race::Human;
+        data.gender = Gender::Female;
+        Unit unit(data, RaceData{}, GenderData{}, Vec2i{0, 0});
+
+        MovementAnimationController animation;
+        animation.begin(&unit, {Vec2i{0, 0}, Vec2i{1, 0}}, {2, 0}, []() {});
+
+        float maxVisual = 0.0f;
+        float maxCamera = 0.0f;
+        for (int i = 0; i < 240 && animation.isAnimating(); ++i)
+        {
+            animation.update(1.0f / 240.0f);
+            maxVisual = std::max(maxVisual, animation.getVisualHeight());
+            maxCamera = std::max(maxCamera, animation.getCameraHeight());
+        }
+
+        require(!animation.isAnimating(), "hop animation did not finish");
+        require(maxVisual > 3.0f, "hop arc did not clear the higher ledge");
+        require(maxCamera <= 2.01f, "camera height followed the hop arc");
     }
 
 
@@ -2264,18 +2406,18 @@ namespace
                               UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{1, 0}, .team = 0},
                               UnitSpawn{.unitFilePath = "assets/units/soldier.json", .startPos = Vec2i{2, 0}, .team = 0}});
             actor = ctx.session.getUnitPtrs()[0];
-            Unit *first = ctx.session.getUnitPtrs()[2];
-            Unit *second = ctx.session.getUnitPtrs()[1];
+            Unit *first = ctx.session.getUnitPtrs()[1];
+            Unit *second = ctx.session.getUnitPtrs()[2];
             ctx.pendingActor = actor;
             ctx.floatingText.clear();
             menu.attackResolution.pendingSkillId() = sequence.id;
-            menu.attackResolution.prepare(actor, first->getPosition(), first, &sequence, false);
+            menu.attackResolution.prepare(actor, second->getPosition(), second, &sequence, false);
             CombatResult rolled{};
             rolled.hit = true;
             rolled.damage = 1;
             menu.attackResolution.beginResolution(actor, &sequence, true, &rolled);
             require(menu.attackResolution.currentHitTarget() == first,
-                    "sequence did not start at the aim target");
+                    "sequence did not start with the closest target");
             menu.attackResolution.processNextResult();
             require(ctx.floatingText.getEntries().empty(), "damage text preceded target animation");
             menu.attackResolution.processNextResult();
@@ -2293,7 +2435,7 @@ namespace
             testSkills.insert_or_assign(sequence.id, sequence);
             ctx.floatingText.clear();
             menu.attackResolution.pendingSkillId() = sequence.id;
-            menu.attackResolution.prepare(actor, first->getPosition(), first, &sequence, false);
+            menu.attackResolution.prepare(actor, second->getPosition(), second, &sequence, false);
             menu.attackResolution.beginResolution(actor, &sequence, true, &rolled);
             require(menu.attackResolution.areaEffectActive() && ctx.floatingText.getEntries().empty(),
                     "single area animation did not precede target outcomes");
@@ -3223,21 +3365,26 @@ int main(int argc, char **argv)
         testWorldPathUsesCheapestRoute();
         testCamera();
         testTargetSelectionPan();
+        testLongTargetPanDuration();
         testSmallMapCamera();
+        testCameraFocusCentersOnSmallMap();
         testCameraWithOneFittingAxis();
         testTurnFocusAfterViewportExpansion();
         testBattleIntroTimingAndCamera();
         testBattleIntroViewportChange();
         testDeploymentLayoutHandoff();
         testCursorDeadZone();
+        testCameraFocusIsSticky();
         testTurnFocusAndTargetTracking();
         testMovementCameraFollow();
+        testMovementCameraSmoothsElevationMoreThanHorizontal();
         testAllEnemyTargets();
         testEnemyTurnCostReflectsActionsAndActualMovement();
         testEnemyPlansBasicAttacksOnly();
         testEnemyTargetTieDoesNotDependOnUnitOrder();
         testEnemyMovementTieUsesStableTileOrder();
         testWeightedMovementFindsCheapestRoute();
+        testMovementHopClearsLedgeWithoutCameraArc();
         testBattleInspectionShowsLiveState();
         testGearCategories();
         testAudio();

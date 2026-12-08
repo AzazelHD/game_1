@@ -45,6 +45,12 @@ public:
     // distinct airborne pose during a hop's non-paused portion.
     [[nodiscard]] float getVisualHeight() const;
 
+    // Base elevation with the hop arc removed (tile-height units). The camera
+    // follow uses this so the unit visibly rises and falls through a hop while
+    // the view only settles to the new ground height. Switch this back to
+    // getVisualHeight() if the camera should mirror the arc instead.
+    [[nodiscard]] float getCameraHeight() const;
+
     void setWalkSecondsPerTile(float s) { m_walkSecondsPerTile = s; }
     void setHopSecondsPerTile(float s) { m_hopSecondsPerTile = s; }
     void setHopPauseFraction(float f) { m_hopPauseFraction = f; }
@@ -71,7 +77,7 @@ private:
     std::function<void()> m_onComplete;
 
     float m_walkSecondsPerTile = 0.15f;
-    float m_hopSecondsPerTile = 0.35f;
-    float m_hopPauseFraction = 0.25f; // fraction of a hop segment paused at the tile center before launching
-    float m_hopArcHeight = 1.0f;      // extra elevation (tile-height units) at the peak of a hop
+    float m_hopSecondsPerTile = 0.4f;
+    float m_hopPauseFraction = 0.2f;  // fraction of a hop segment paused at the tile center before launching
+    float m_hopArcHeight = 1.5f;      // clearance (tile-height units) above the HIGHER endpoint at the hop's peak
 };

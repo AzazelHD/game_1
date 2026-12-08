@@ -25,8 +25,13 @@ namespace Tuning
         // Dead zone: centred share of the play field the cursor may roam without
         // moving the camera. Margin per side = (1 - fraction) / 2. Higher = pans
         // later; lower = pans earlier. X and Y are independent.
-        constexpr float kDeadZoneFractionX = 0.55f;
-        constexpr float kDeadZoneFractionY = 0.70f;
+        constexpr float kDeadZoneFractionX = 0.40f;
+        constexpr float kDeadZoneFractionY = 0.30f;
+        constexpr float kDeadZoneTopMarginFraction = 0.03f;
+        constexpr float kDeadZoneOffsetX = 0.0f;
+        constexpr float kDeadZoneOffsetY = -0.02f;
+        constexpr bool kIncludeEmptyAimTile = false;
+        constexpr bool kIncludeOverviewStop = false;
 
         // Extra world units reserved ABOVE the cursor tile's floor so the floating
         // marker stays on screen. Tracks the marker's real reach (the marker is
@@ -40,8 +45,24 @@ namespace Tuning
         // Smaller = snappier, larger = floatier.
         constexpr float kEaseTau = 0.15f;
 
-        // Duration of the ease-in/ease-out pan to a selected target.
-        constexpr float kTargetSelectionPanSeconds = 0.3f;
+        // Duration of the ease-in/ease-out pan to a selected target. The time
+        // interpolates from short to long by on-screen distance, so nearby
+        // targets arrive quickly and cross-map pans keep their weight. Cycling
+        // between targets with Q/E uses the faster cycle time, and the
+        // target-all overview uses its own (long) beat.
+        constexpr float kPanShortSeconds = 0.15f;
+        constexpr float kPanLongSeconds = 0.40f;
+        constexpr float kPanCycleSeconds = 0.12f;
+        constexpr float kPanOverviewSeconds = 0.40f;
+        constexpr float kPanShortDistancePixels = 0.0f;
+        constexpr float kPanLongDistancePixels = 320.0f;
+
+        // Movement-follow smoothing. The vertical axis is deliberately heavier
+        // than horizontal so a hop's rise/fall reads on the sprite instead of
+        // being cancelled by the camera tracking the arc.
+        constexpr float kFollowTauHorizontal = 0.08f;
+        constexpr float kFollowTauVertical = 0.20f;
+
         constexpr float kFocusSettlePixels = 6.0f;
         constexpr float kFocusMinimumDelaySeconds = 0.1f;
         constexpr float kCasterHoldSeconds = 0.5f;

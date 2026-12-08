@@ -198,6 +198,7 @@ void BattleState::onEnter()
     m_pendingActor = nullptr;
     m_pendingTarget = nullptr;
     m_pendingEnemyAttack.reset();
+    m_pendingHumanWalk.reset();
     m_pendingActionLabel.clear();
     m_topBattleText.clear();
 
@@ -414,6 +415,8 @@ void BattleState::onEnter()
 void BattleState::openBattleMenu(bool canMove, bool canAttack, bool canWait, KeyCode trigger)
 {
     Input::instance().consumeKey(trigger);
+    if (Unit *active = m_session.getCurrentUnit())
+        focusActionUnit(*active);
 
     // Tutorial duels teach the action menu *before* it appears: the tip is a
     // blocking dialog, so hold the menu back and let processUIEvents() open it
@@ -429,6 +432,23 @@ void BattleState::openBattleMenu(bool canMove, bool canAttack, bool canWait, Key
     }
 
     m_battleMenu.showBattleMenu(canMove, canAttack, canWait);
+}
+
+void BattleState::requestHumanWalk(Unit *unit, Vec2i dest, std::function<void()> onComplete)
+{
+    const std::uint64_t generation = m_session.unitGeneration(unit);
+    if (!unit || generation == 0)
+    {
+        LOG_WARN("Battle", "Cannot start player movement: unit is no longer available");
+        if (onComplete)
+            onComplete();
+        return;
+    }
+    const Vec2i tile = unit->getPosition();
+    const int height = m_battleMap.isValid(tile.x, tile.y)
+                           ? m_battleMap.at(tile.x, tile.y).height : 0;
+    m_battleCamera.startTurnFocus(tile, height, false);
+    m_pendingHumanWalk = PendingHumanWalk{unit, generation, dest, std::move(onComplete)};
 }
 
 void BattleState::beginUnitWalk(Unit *unit, Vec2i dest, bool exhaustMovement, std::function<void()> onComplete)
@@ -646,7 +666,9 @@ BattleCameraController::Context BattleState::makeCameraContext()
     if (ctx.followMovement)
     {
         ctx.followTile = m_movementAnimation.getVisualTilePos();
-        ctx.followHeight = m_movementAnimation.getVisualHeight();
+        // Base elevation only: the hop arc is intentionally excluded so the
+        // unit's jump reads while the camera eases to the landing height.
+        ctx.followHeight = m_movementAnimation.getCameraHeight();
     }
 
     const bool confirming = m_playerControlMode == PlayerControlMode::Human &&
@@ -654,13 +676,13 @@ BattleCameraController::Context BattleState::makeCameraContext()
                             m_pendingResolution == PendingResolution::None;
     ctx.centerCursor = confirming;
     if (confirming)
-        ctx.centerOnIso = m_attackResolution.pendingAttack().focusedTargetCenter(
+        ctx.centerOnIso = m_attackResolution.pendingAttack().cameraTarget(
             m_battleMap, m_mapData.tileWidth, m_mapData.tileHeight);
     else if ((m_pendingResolution == PendingResolution::PlayerConfirmedAttack ||
               (m_pendingResolution == PendingResolution::ResolvingHits &&
                m_attackResolution.areaEffectActive())) && m_pendingActor)
     {
-        ctx.centerOnIso = battleworld::tileSurfaceIso(
+        ctx.centerOnIso = battleworld::unitCenterIso(
             m_battleMap, m_pendingActor->getPosition(), m_mapData.tileWidth, m_mapData.tileHeight);
     }
     else if (m_pendingResolution == PendingResolution::ResolvingHits)
@@ -1019,7 +1041,7 @@ void BattleState::handleInput()
 {
     const Input &input = Input::instance();
 
-    if (m_battleCamera.isBattleIntroActive() ||
+    if (m_pendingHumanWalk || m_battleCamera.isBattleIntroActive() ||
         (!m_request.tutorial && m_flowPhase == BattleFlowPhase::Combat &&
          m_layout.mode == BattleLayoutMode::Framed))
         return;
@@ -1130,6 +1152,11 @@ void BattleState::handleInput()
             {
                 m_selectedSkillId.clear();
                 m_humanTurnPhase = HumanTurnPhase::ActionMenu;
+                if (Unit *active = m_session.getCurrentUnit())
+                {
+                    m_cursor.setPosition(active->getPosition());
+                    focusActionUnit(*active);
+                }
                 m_battleMenu.showSkillMenu();
             }
             else
@@ -1227,25 +1254,19 @@ void BattleState::handleInput()
 
             const Unit *active = m_session.getCurrentUnit();
             if (active)
+            {
                 m_cursor.setPosition(active->getPosition());
+                focusActionUnit(*active);
+            }
             const bool canAttack = active && !active->hasActed();
 
             // "Regret" while aiming a learned skill: drop back to the skill
             // submenu. The basic attack is also aimed through the same phase,
             // but it has no submenu of its own, so it returns to the action
             // menu like it always did.
-            const bool aimingLearnedSkill =
-                wasAttackTarget && isLearnedSkillSelected();
-            if (aimingLearnedSkill)
-            {
+            if (wasAttackTarget)
                 m_selectedSkillId.clear();
-                m_battleMenu.showSkillMenu();
-                Input::instance().consumeKey(KeyCode::Back);
-            }
-            else
-            {
-                openBattleMenu(canActiveUnitMove(), canAttack, true, KeyCode::Back);
-            }
+            openBattleMenu(canActiveUnitMove(), canAttack, true, KeyCode::Back);
             return;
         }
 
@@ -1456,7 +1477,8 @@ void BattleState::update(float dt)
     // splash is already built around that tile and Q/E move the preview focus
     // instead, so letting the arrow keys wander would only move a sprite that
     // no longer means anything.
-    if (m_humanTurnPhase != HumanTurnPhase::ChooseFacing &&
+    if (!m_pendingHumanWalk &&
+        m_humanTurnPhase != HumanTurnPhase::ChooseFacing &&
         m_humanTurnPhase != HumanTurnPhase::AttackConfirm)
         m_cursor.update(m_battleMap.cols(), m_battleMap.rows(), dt);
 
@@ -1467,6 +1489,27 @@ void BattleState::update(float dt)
     if (m_pendingResolution == PendingResolution::ResolvingHits)
         m_attackResolution.refreshTargetPositions();
     updateCamera(dt);
+
+    if (m_pendingHumanWalk)
+    {
+        const PendingHumanWalk &pending = *m_pendingHumanWalk;
+        if (m_session.unitGeneration(pending.unit) != pending.generation)
+        {
+            LOG_WARN("Battle", "Canceled player movement: unit is no longer available");
+            m_pendingHumanWalk.reset();
+        }
+        else
+        {
+            const Vec2f focus = battleworld::unitCenterIso(
+                m_battleMap, pending.unit->getPosition(), m_mapData.tileWidth, m_mapData.tileHeight);
+            if (m_battleCamera.isCenteredOn(m_camera, m_camera.getViewportSize(), focus))
+            {
+                PendingHumanWalk ready = std::move(*m_pendingHumanWalk);
+                m_pendingHumanWalk.reset();
+                beginUnitWalk(ready.unit, ready.destination, false, std::move(ready.onComplete));
+            }
+        }
+    }
 
     m_hoveredUnit = unitAt(m_session.getUnitPtrs(), cursorPos);
 
@@ -2034,7 +2077,7 @@ bool BattleState::isHumanTurn() const
 
 bool BattleState::isActionPlaying() const
 {
-    if (m_movementAnimation.isAnimating())
+    if (m_pendingHumanWalk || m_movementAnimation.isAnimating())
         return true;
 
     if (m_pendingResolution == PendingResolution::PlayerConfirmedAttack ||
@@ -2368,10 +2411,20 @@ void BattleState::syncUnitPanelWindow()
 
     Unit *active = m_flowPhase == BattleFlowPhase::Combat ? m_session.getCurrentUnit() : nullptr;
     Unit *actor = m_pendingActor ? m_pendingActor : active;
-    if (m_playerControlMode == PlayerControlMode::Human &&
-        m_humanTurnPhase == HumanTurnPhase::FreeCursor &&
-        m_pendingResolution == PendingResolution::None)
-        actor = m_hoveredUnit;
+    const bool freeHover = m_playerControlMode == PlayerControlMode::Human &&
+                           m_humanTurnPhase == HumanTurnPhase::FreeCursor &&
+                           m_pendingResolution == PendingResolution::None;
+    if (freeHover)
+    {
+        const Unit *hovered = m_hoveredUnit && !m_hoveredUnit->isDead() ? m_hoveredUnit : nullptr;
+        if (hovered && hovered->getTeam() != 0)
+            m_unitPanelWindow->setDuel(nullptr, hovered, false);
+        else
+            m_unitPanelWindow->setSingle(hovered);
+        m_unitPanelWindow->setUpcomingTurns(m_session.getPreview());
+        m_unitPanelWindow->setCombatHudVisible(!isActionPlaying());
+        return;
+    }
     Unit *target = nullptr;
     std::vector<const Unit *> targets;
     const bool selectingTarget = m_pendingResolution == PendingResolution::None &&
@@ -2432,7 +2485,7 @@ void BattleState::syncUnitPanelWindow()
         actorAction = "Enemy turn";
     m_unitPanelWindow->setActorAction(std::move(actorAction));
 
-    if (target && target != actor && !target->isDead())
+    if (target && !target->isDead())
     {
         m_unitPanelWindow->setDuel(actor, target, selectingTarget);
         if (!targets.empty())
@@ -2595,9 +2648,23 @@ void BattleState::renderWorldEffects(const Camera &renderCam)
             target = unitAt(m_session.getUnitPtrs(), m_cursor.getPosition());
         else if (m_pendingResolution == PendingResolution::EnemyAction)
             target = m_pendingTarget;
+
+        const char *mode = "FREE";
+        if (m_dialogueController.isActive())
+            mode = "DIALOGUE";
+        else if (m_movementAnimation.isAnimating())
+            mode = "FOLLOW";
+        else if (m_humanTurnPhase == HumanTurnPhase::AttackConfirm)
+            mode = "TARGET";
+        else if (m_cameraPhase == BattleCameraController::Phase::ResolutionCast)
+            mode = "CAST";
+        else if (m_cameraPhase == BattleCameraController::Phase::ResolutionTrack)
+            mode = "TRACK";
+
         m_battleCamera.renderDebug(*m_renderer, effectsCtx,
                                    actor ? std::optional<Vec2i>{actor->getPosition()} : std::nullopt,
-                                   target ? std::optional<Vec2i>{target->getPosition()} : std::nullopt);
+                                   target ? std::optional<Vec2i>{target->getPosition()} : std::nullopt,
+                                   mode);
     }
 #endif
 }

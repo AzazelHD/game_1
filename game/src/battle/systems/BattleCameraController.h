@@ -85,20 +85,16 @@ public:
     bool isBattleIntroBannerVisible() const;
 #ifdef _DEBUG
     void renderDebug(Renderer &renderer, const battleworld::AnchorContext &ctx,
-                     std::optional<Vec2i> actor, std::optional<Vec2i> target) const;
+                     std::optional<Vec2i> actor, std::optional<Vec2i> target,
+                     const char *mode = "FREE") const;
 #endif
 
 private:
     bool updateTrack(Camera &camera, Vec2f viewSize, const Context &ctx, float dt);
-    void trackScriptedBeat(const Camera &camera, const Context &ctx);
-    void returnToBeat(Camera &camera, Vec2f viewSize, const Context &ctx, float dt);
     void resetBeatState();
 
     std::optional<Vec2i> m_lastSnappedTile;
-    bool m_inScriptedBeat = false;
-    bool m_returningToBeat = false;
     bool m_releaseToCursor = false;
-    Vec2f m_beatOffset{0.0f, 0.0f};
     std::optional<Vec2i> m_turnFocus;
     int m_turnFocusHeight = 0;
     bool m_cancelTurnFocusOnCursorChange = true;

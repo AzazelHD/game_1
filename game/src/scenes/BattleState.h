@@ -309,6 +309,7 @@ public:
     void openBattleMenu(bool canMove, bool canAttack, bool canWait, KeyCode trigger);
     BattleMenuController &battleMenu() { return m_battleMenu; }
     void beginUnitWalk(Unit *unit, Vec2i dest, bool exhaustMovement, std::function<void()> onComplete);
+    void requestHumanWalk(Unit *unit, Vec2i dest, std::function<void()> onComplete);
     MovementAnimationController &movementAnimation() { return m_movementAnimation; }
     bool canActiveUnitMove() const;
     HitContext makeHitContext(Unit *attacker, Unit *target, const SkillData *skill) const;
@@ -548,6 +549,14 @@ private:
     BattleMenuController m_battleMenu{*this};
     DialogueController m_dialogueController{*this};
     MovementAnimationController m_movementAnimation;
+    struct PendingHumanWalk
+    {
+        Unit *unit;
+        std::uint64_t generation;
+        Vec2i destination;
+        std::function<void()> onComplete;
+    };
+    std::optional<PendingHumanWalk> m_pendingHumanWalk;
 
     UnitPanelWindow *m_unitPanelWindow = nullptr;
 

@@ -121,7 +121,7 @@ void AttackResolutionController::beginResolution(Unit *active, const SkillData *
             .target = u,
             .generation = ctx.session.unitGeneration(u),
             .lastTile = tile,
-            .lastCenter = battleworld::tileSurfaceIso(ctx.battleMap, tile,
+            .lastCenter = battleworld::unitCenterIso(ctx.battleMap, tile,
                                                        static_cast<int>(size.x), static_cast<int>(size.y)),
             .result = supportive ? CombatResult{} : (preRolled ? *preRolled : CombatSystem::resolve(hitCtx)),
             .hitCtx = hitCtx});
@@ -190,7 +190,7 @@ void AttackResolutionController::refreshTargetPositions()
             entry.lastTile = *retired;
         else
             continue;
-        entry.lastCenter = battleworld::tileSurfaceIso(ctx.battleMap, entry.lastTile,
+        entry.lastCenter = battleworld::unitCenterIso(ctx.battleMap, entry.lastTile,
                                                       static_cast<int>(size.x), static_cast<int>(size.y));
     }
 }

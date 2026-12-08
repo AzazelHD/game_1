@@ -119,18 +119,38 @@ float MovementAnimationController::getVisualHeight() const
 
     const bool isHop = currentSegmentIsHop();
     const SegmentTiming timing = computeSegmentTiming(isHop);
+    const float baseHeight = getCameraHeight();
+    if (!isHop || timing.inPause)
+        return baseHeight;
+
+    // Ballistic hop: base elevation lerps between the tiles while a sine arc
+    // lifts the unit. The amplitude grows with the height difference so the
+    // apex always lands m_hopArcHeight above the HIGHER endpoint — the unit
+    // visibly clears the ledge before dropping onto the destination tile.
+    const float fromH = static_cast<float>(m_heights[m_index]);
+    const float toH = static_cast<float>(m_heights[m_index + 1]);
+    const float clearance = m_hopArcHeight + std::abs(toH - fromH) * 0.5f;
+    const float arc = clearance * std::sin(kPi * timing.moveT); // peaks at moveT=0.5
+    return baseHeight + arc;
+}
+
+float MovementAnimationController::getCameraHeight() const
+{
+    if (m_path.empty() || m_heights.empty())
+        return 0.0f;
+
+    if (!isAnimating() || m_index >= m_heights.size() - 1)
+        return static_cast<float>(m_heights.back());
+
+    const bool isHop = currentSegmentIsHop();
+    const SegmentTiming timing = computeSegmentTiming(isHop);
 
     const float fromH = static_cast<float>(m_heights[m_index]);
-    if (!isHop)
-        return fromH; // == toH on a flat segment
-
-    if (timing.inPause)
-        return fromH;
+    if (!isHop || timing.inPause)
+        return fromH; // flat segment, or still paused before a hop
 
     const float toH = static_cast<float>(m_heights[m_index + 1]);
-    const float baseHeight = lerp(fromH, toH, timing.moveT);
-    const float arc = m_hopArcHeight * std::sin(kPi * timing.moveT); // peaks at moveT=0.5
-    return baseHeight + arc;
+    return lerp(fromH, toH, timing.moveT);
 }
 
 void MovementAnimationController::finish()

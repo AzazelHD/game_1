@@ -16,8 +16,11 @@ struct TileMapData;
 // sprites agree.
 namespace battleworld
 {
+    constexpr float kUnitFloatOffset = 6.0f;
     Vec2f tileSurfaceIso(Vec2i tilePos, Vec2f tileSize, float height);
     Vec2f tileSurfaceIso(const BattleMap &map, Vec2i tilePos, int tileWidth, int tileHeight);
+    Vec2f unitCenterIso(Vec2i tilePos, Vec2f tileSize, float height);
+    Vec2f unitCenterIso(const BattleMap &map, Vec2i tilePos, int tileWidth, int tileHeight);
 
     struct AnchorContext
     {

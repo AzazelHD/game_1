@@ -23,6 +23,20 @@ namespace battleworld
                                             static_cast<float>(tileHeight)}, height);
     }
 
+    Vec2f unitCenterIso(Vec2i tilePos, Vec2f tileSize, float height)
+    {
+        Vec2f iso = tileSurfaceIso(tilePos, tileSize, height);
+        iso.y -= tileSize.y * 0.5f + kUnitFloatOffset;
+        return iso;
+    }
+
+    Vec2f unitCenterIso(const BattleMap &map, Vec2i tilePos, int tileWidth, int tileHeight)
+    {
+        Vec2f iso = tileSurfaceIso(map, tilePos, tileWidth, tileHeight);
+        iso.y -= static_cast<float>(tileHeight) * 0.5f + kUnitFloatOffset;
+        return iso;
+    }
+
     Vec2f tileFeetAnchor(const AnchorContext &ctx, Vec2i tilePos)
     {
         if (!ctx.camera.isTileInsideMap(tilePos))
