@@ -77,7 +77,7 @@ private:
     std::function<void()> m_onComplete;
 
     float m_walkSecondsPerTile = 0.15f;
-    float m_hopSecondsPerTile = 0.4f;
+    float m_hopSecondsPerTile = 0.45f;
     float m_hopPauseFraction = 0.2f;  // fraction of a hop segment paused at the tile center before launching
-    float m_hopArcHeight = 1.5f;      // clearance (tile-height units) above the HIGHER endpoint at the hop's peak
+    float m_hopArcHeight = 0.7f;      // clearance (tile-height units) above the HIGHER endpoint at the hop's peak
 };

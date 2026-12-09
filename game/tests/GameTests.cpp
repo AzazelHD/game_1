@@ -1989,7 +1989,7 @@ namespace
         }
 
         require(!animation.isAnimating(), "hop animation did not finish");
-        require(maxVisual > 3.0f, "hop arc did not clear the higher ledge");
+        require(maxVisual > 2.3f, "hop arc did not rise above the higher ledge");
         require(maxCamera <= 2.01f, "camera height followed the hop arc");
     }
 
