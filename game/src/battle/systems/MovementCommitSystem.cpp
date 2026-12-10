@@ -3,13 +3,136 @@
 #include "battle/BattleSession.h"
 #include "battle/map/BattleMap.h"
 #include "battle/map/Grid.h"
+#include "battle/map/MoveRules.h"
 #include "battle/map/MovementRange.h"
 #include "battle/map/Pathfinder.h"
 #include "battle/unit/Unit.h"
+#include "config/MovementTuning.h"
+#include "engine/math/MathUtils.h"
 #include "inventory/Gear.h"
 
+#include <algorithm>
 #include <cmath>
 #include <unordered_map>
+#include <vector>
+
+namespace
+{
+    using OccupancyMap = std::unordered_map<Vec2i, int, Vec2iHash>;
+
+    [[nodiscard]] MoveOccupancy occupancyAt(const OccupancyMap &unitTeamAt, int team, Vec2i tile)
+    {
+        const auto it = unitTeamAt.find(tile);
+        if (it == unitTeamAt.end())
+            return MoveOccupancy::Empty;
+        return it->second == team ? MoveOccupancy::Ally : MoveOccupancy::Enemy;
+    }
+
+    [[nodiscard]] bool isGapStep(Vec2i from, Vec2i to)
+    {
+        return manhattanDistance(from, to) == 2;
+    }
+
+    [[nodiscard]] PathRules makeRules(const Grid *grid, const BattleMap *map, int jump, int team,
+                                      const OccupancyMap &unitTeamAt, bool allowGap)
+    {
+        PathRules rules;
+        rules.getNeighbors = [grid, map, jump, team, &unitTeamAt, allowGap](Vec2i from) -> std::vector<Vec2i>
+        {
+            static const Vec2i dirs[4] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
+            std::vector<Vec2i> out;
+
+            const auto occupancy = [&unitTeamAt, team](Vec2i tile)
+            { return occupancyAt(unitTeamAt, team, tile); };
+
+            const int fromHeight = MoveRules::heightAt(*map, from);
+            for (const Vec2i &d : dirs)
+            {
+                const Vec2i to{from.x + d.x, from.y + d.y};
+                if (!grid->isValid(to) || !MoveRules::standableTerrain(*map, to))
+                    continue;
+                if (!MoveRules::stepHeightAllowed(
+                        fromHeight, MoveRules::heightAt(*map, to), jump))
+                    continue;
+                if (occupancy(to) == MoveOccupancy::Enemy)
+                    continue; // enemy fully blocks; allies may be traversed
+                out.push_back(to);
+            }
+
+            if (!allowGap || !MoveRules::gapJumpEnabled(jump))
+                return out;
+
+            for (const Vec2i &d : dirs)
+            {
+                const Vec2i mid{from.x + d.x, from.y + d.y};
+                const Vec2i dest{from.x + d.x * 2, from.y + d.y * 2};
+                if (!grid->isValid(dest))
+                    continue;
+                if (!MoveRules::gapDestinationHeightAllowed(
+                        fromHeight, MoveRules::heightAt(*map, dest)))
+                    continue;
+                // Normal pathing already covers a walkable MID tile.
+                if (MoveRules::canWalkNormally(*grid, *map, from, mid, jump, occupancy(mid)))
+                    continue;
+                if (!MoveRules::gapMidRiseAllowed(
+                        fromHeight, MoveRules::heightAt(*map, mid)))
+                    continue;
+                if (MoveRules::gapMidBlocks(occupancy(mid)))
+                    continue;
+                if (!MoveRules::standableTerrain(*map, dest))
+                    continue;
+                if (occupancy(dest) == MoveOccupancy::Enemy)
+                    continue; // allies may be crossed as intermediates
+                out.push_back(dest);
+            }
+            return out;
+        };
+
+        rules.moveCost = [grid](Vec2i from, Vec2i to) -> int
+        {
+            return isGapStep(from, to) ? Tuning::Movement::kGapJumpCost
+                                       : grid->getMoveCost(from, to);
+        };
+        return rules;
+    }
+
+    [[nodiscard]] int tilePathCost(const Grid &grid, const std::vector<Vec2i> &path)
+    {
+        int cost = 0;
+        for (std::size_t i = 1; i < path.size(); ++i)
+            cost += isGapStep(path[i - 1], path[i])
+                        ? Tuning::Movement::kGapJumpCost
+                        : grid.getMoveCost(path[i - 1], path[i]);
+        return cost;
+    }
+
+    [[nodiscard]] bool pathUsesGap(const std::vector<Vec2i> &path)
+    {
+        for (std::size_t i = 1; i < path.size(); ++i)
+            if (isGapStep(path[i - 1], path[i]))
+                return true;
+        return false;
+    }
+
+    [[nodiscard]] std::vector<MoveSegment> toSegments(const BattleMap &map,
+                                                      const std::vector<Vec2i> &path)
+    {
+        std::vector<MoveSegment> segments;
+        segments.reserve(path.size() - 1);
+        for (std::size_t i = 1; i < path.size(); ++i)
+        {
+            MoveSegment segment;
+            segment.from = path[i - 1];
+            segment.to = path[i];
+            segment.kind = isGapStep(segment.from, segment.to)
+                               ? MoveSegmentKind::GapJump
+                               : classifyHeightStep(MoveRules::heightAt(map, segment.from),
+                                                    MoveRules::heightAt(map, segment.to));
+            segments.push_back(segment);
+        }
+        return segments;
+    }
+} // namespace
 
 MovementCommitResult MovementCommitSystem::commitMovement(BattleSession &session,
                                                           const Grid &grid,
@@ -44,54 +167,38 @@ MovementCommitResult MovementCommitSystem::commitMovement(BattleSession &session
         return result;
     }
 
-    std::unordered_map<Vec2i, int, Vec2iHash> unitTeamAt;
+    OccupancyMap unitTeamAt;
     for (Unit *u : session.getUnitPtrs())
         if (u && !u->isDead())
             unitTeamAt[u->getPosition()] = u->getTeam();
 
     const int team = unit->getTeam();
     const int jump = unit->getJump();
-    const Grid *gridPtr = &grid;
-    const BattleMap *battleMapPtr = &map;
 
-    PathRules rules;
-    rules.getNeighbors = [gridPtr, battleMapPtr, jump, team, unitTeamAt](Vec2i from) -> std::vector<Vec2i>
-    {
-        static const Vec2i dirs[4] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
-        std::vector<Vec2i> out;
-        for (const Vec2i &d : dirs)
-        {
-            Vec2i to{from.x + d.x, from.y + d.y};
-            if (!gridPtr->isValid(to))
-                continue;
-            if (std::abs(battleMapPtr->at(to.x, to.y).height - battleMapPtr->at(from.x, from.y).height) > jump)
-                continue;
-            auto it = unitTeamAt.find(to);
-            if (it != unitTeamAt.end() && it->second != team)
-                continue; // enemy fully blocks
-            out.push_back(to);
-        }
-        return out;
-    };
-    rules.moveCost = [gridPtr](Vec2i from, Vec2i to) -> int
-    {
-        return gridPtr->getMoveCost(from, to);
-    };
+    const PathRules mixedRules = makeRules(&grid, &map, jump, team, unitTeamAt, true);
+    std::vector<Vec2i> path =
+        Pathfinder::findPath(grid, PathRequest{start, destination}, mixedRules);
 
-    result.path = Pathfinder::findPath(grid, PathRequest{start, destination}, rules);
-    if (result.path.size() < 2)
-        return result;
-    for (std::size_t i = 1; i < result.path.size(); ++i)
+    // Tie-break: at equal cost, prefer a path made only of normal steps.
+    if (path.size() >= 2 && pathUsesGap(path))
     {
-        const int step = grid.getMoveCost(result.path[i - 1], result.path[i]);
-        if (step < 0 || step > unit->getMoveRangeLeft() - result.cost)
-        {
-            result.path.clear();
-            result.cost = 0;
-            return result;
-        }
-        result.cost += step;
+        const PathRules normalRules = makeRules(&grid, &map, jump, team, unitTeamAt, false);
+        const std::vector<Vec2i> normalPath =
+            Pathfinder::findPath(grid, PathRequest{start, destination}, normalRules);
+        if (normalPath.size() >= 2 &&
+            tilePathCost(grid, normalPath) <= tilePathCost(grid, path))
+            path = normalPath;
     }
+
+    if (path.size() < 2)
+        return result;
+
+    const int cost = tilePathCost(grid, path);
+    if (cost < 0 || cost > unit->getMoveRangeLeft())
+        return result;
+
+    result.segments = toSegments(map, path);
+    result.cost = cost;
     result.valid = true;
     return result;
 }

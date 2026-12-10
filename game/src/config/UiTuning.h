@@ -60,8 +60,12 @@ namespace Tuning
         // Movement-follow smoothing. The vertical axis is deliberately heavier
         // than horizontal so a hop's rise/fall reads on the sprite instead of
         // being cancelled by the camera tracking the arc.
+        //
+        // Vertical height uses an exponential smoothing constant:
+        //   cameraY += (targetY - cameraY) * (1 - exp(-K * dt))
+        // K is in 1/seconds; its time constant is 1/K.
         constexpr float kFollowTauHorizontal = 0.08f;
-        constexpr float kFollowTauVertical = 0.20f;
+        constexpr float kFollowSmoothingK = 5.0f;
 
         constexpr float kFocusSettlePixels = 6.0f;
         constexpr float kFocusMinimumDelaySeconds = 0.1f;

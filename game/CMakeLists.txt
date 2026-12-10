@@ -136,6 +136,8 @@ set(GAME_SOURCES
     src/battle/combat/SkillEffects.h
     src/battle/map/Pathfinder.h
     src/battle/map/MovementRange.h
+    src/battle/map/MoveRules.h
+    src/battle/map/MoveSegment.h
     src/battle/map/AttackRange.h
     src/battle/map/RangeRule.h
     src/battle/map/GameTile.h
@@ -179,6 +181,7 @@ set(GAME_SOURCES
     
     src/config/BattleCatalog.h
     src/config/GameConstants.h
+    src/config/MovementTuning.h
     src/config/UiTuning.h
     
     src/systems/RosterSystem.h

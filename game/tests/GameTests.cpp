@@ -1864,12 +1864,13 @@ namespace
         const auto occupied = MovementCommitSystem::commitMovement(session, grid, map, actor, Vec2i{1, 1});
         require(!occupied.valid, "movement commit allowed landing on an ally");
         const auto committed = MovementCommitSystem::commitMovement(session, grid, map, actor, Vec2i{3, 1});
-        require(committed.valid && !committed.teleport && committed.path.front() == Vec2i{0, 0} &&
-                    committed.path.back() == Vec2i{3, 1},
+        require(committed.valid && !committed.teleport && !committed.segments.empty() &&
+                    committed.segments.front().from == Vec2i{0, 0} &&
+                    committed.segments.back().to == Vec2i{3, 1},
                 "movement commit could not find a path through an ally");
         int committedCost = 0;
-        for (std::size_t i = 1; i < committed.path.size(); ++i)
-            committedCost += grid.getMoveCost(committed.path[i - 1], committed.path[i]);
+        for (const MoveSegment &segment : committed.segments)
+            committedCost += grid.getMoveCost(segment.from, segment.to);
         require(committedCost == 4 && committed.cost == 4,
                 "movement commit path disagreed with the least-cost range");
         actor->spendMovePoints(1);
@@ -1969,28 +1970,346 @@ namespace
                 "movement committed a destination occupied after preview");
     }
 
-    void testMovementHopClearsLedgeWithoutCameraArc()
+    void testMovementSegmentCurves()
     {
         UnitData data{};
         data.race = Race::Human;
         data.gender = Gender::Female;
         Unit unit(data, RaceData{}, GenderData{}, Vec2i{0, 0});
 
-        MovementAnimationController animation;
-        animation.begin(&unit, {Vec2i{0, 0}, Vec2i{1, 0}}, {2, 0}, []() {});
-
-        float maxVisual = 0.0f;
-        float maxCamera = 0.0f;
-        for (int i = 0; i < 240 && animation.isAnimating(); ++i)
+        // DROP: a fall, not a jump. Height holds at y0 until kDropXDelay,
+        // then descends without ever rising, and ends exactly y1.
         {
-            animation.update(1.0f / 240.0f);
-            maxVisual = std::max(maxVisual, animation.getVisualHeight());
-            maxCamera = std::max(maxCamera, animation.getCameraHeight());
+            MovementAnimationController animation;
+            animation.begin(&unit,
+                            {MoveSegment{Vec2i{0, 0}, Vec2i{1, 0}, MoveSegmentKind::Drop}},
+                            {5, 1}, []() {});
+
+            const float duration = Tuning::Movement::kDropBaseDuration +
+                                   4.0f * Tuning::Movement::kDropDurationPerLevel;
+            animation.update(duration * Tuning::Movement::kDropXDelay * 0.5f);
+            require(std::abs(animation.getVisualHeight() - 5.0f) < 1e-4f,
+                    "drop fell before walking off the edge");
+
+            float previous = animation.getVisualHeight();
+            float maxHeight = previous;
+            bool monotonic = true;
+            for (int i = 0; i < 600 && animation.isAnimating(); ++i)
+            {
+                animation.update(1.0f / 240.0f);
+                const float height = animation.getVisualHeight();
+                if (height > previous + 1e-4f)
+                    monotonic = false;
+                previous = height;
+                maxHeight = std::max(maxHeight, height);
+                if (i < 60)
+                    require(height <= 5.0001f, "drop rose above the origin");
+            }
+            require(!animation.isAnimating(), "drop animation did not finish");
+            require(monotonic && maxHeight <= 5.0001f,
+                    "drop height increased or exceeded the origin");
+            require(std::abs(animation.getVisualHeight() - 1.0f) < 1e-4f,
+                    "drop did not end on the destination height");
         }
 
-        require(!animation.isAnimating(), "hop animation did not finish");
-        require(maxVisual > 2.3f, "hop arc did not rise above the higher ledge");
-        require(maxCamera <= 2.01f, "camera height followed the hop arc");
+        // CLIMB: one parabola through both endpoints peaking above the higher
+        // one; horizontal speed is constant and launches immediately.
+        {
+            MovementAnimationController animation;
+            animation.begin(&unit,
+                            {MoveSegment{Vec2i{0, 0}, Vec2i{1, 0}, MoveSegmentKind::Climb}},
+                            {0, 1}, []() {});
+            require(std::abs(animation.getVisualHeight()) < 1e-4f,
+                    "climb did not start at the origin height");
+
+            const float duration = Tuning::Movement::kHopDuration +
+                                   Tuning::Movement::kHopDurationPerLevel;
+            const float apex = 1.0f + Tuning::Movement::kHopClearance +
+                               Tuning::Movement::kHopClearancePerLevel;
+
+            // Half-way through the flight: the unit must already be above the
+            // ledge top, otherwise the sprite clips the corner.
+            animation.update(duration * 0.5f);
+            require(std::abs(animation.getVisualTilePos().x - 0.5f) < 1e-3f,
+                    "climb horizontal speed was not constant");
+            require(animation.getVisualHeight() > 1.0f + 0.2f,
+                    "climb clipped the ledge corner at mid-flight");
+
+            float maxHeight = animation.getVisualHeight();
+            for (int i = 0; i < 600 && animation.isAnimating(); ++i)
+            {
+                animation.update(1.0f / 240.0f);
+                maxHeight = std::max(maxHeight, animation.getVisualHeight());
+            }
+            require(!animation.isAnimating(), "climb animation did not finish");
+            require(std::abs(animation.getVisualHeight() - 1.0f) < 1e-4f,
+                    "climb did not end on the destination height");
+            require(maxHeight > apex - 0.01f && maxHeight < apex + 0.01f,
+                    "climb did not reach its configured apex");
+        }
+
+        // WALK_FLAT: no vertical motion at all.
+        {
+            MovementAnimationController animation;
+            animation.begin(&unit,
+                            {MoveSegment{Vec2i{0, 0}, Vec2i{1, 0}, MoveSegmentKind::WalkFlat}},
+                            {2, 2}, []() {});
+            for (int i = 0; i < 60 && animation.isAnimating(); ++i)
+            {
+                animation.update(1.0f / 240.0f);
+                require(std::abs(animation.getVisualHeight() - 2.0f) < 1e-4f,
+                        "flat walk moved vertically");
+            }
+            require(!animation.isAnimating(), "flat walk did not finish");
+            require(std::abs(animation.getVisualHeight() - 2.0f) < 1e-4f,
+                    "flat walk ended at the wrong height");
+        }
+
+        // GAP_JUMP: the same parabola over two tiles — constant horizontal
+        // speed, apex above the flat endpoints, exact landing.
+        {
+            MovementAnimationController animation;
+            animation.begin(&unit,
+                            {MoveSegment{Vec2i{0, 0}, Vec2i{2, 0}, MoveSegmentKind::GapJump}},
+                            {5, 5}, []() {});
+            const float duration = Tuning::Movement::kHopDuration;
+            const float apex = 5.0f + Tuning::Movement::kHopClearance;
+
+            animation.update(duration * 0.5f);
+            require(animation.getVisualTilePos().x > 0.999f,
+                    "gap jump horizontal speed was not constant");
+            require(std::abs(animation.getVisualHeight() - apex) < 0.01f,
+                    "gap jump did not reach its apex at mid-flight");
+
+            float maxHeight = animation.getVisualHeight();
+            float maxCameraHeight = animation.getCameraHeight();
+            for (int i = 0; i < 600 && animation.isAnimating(); ++i)
+            {
+                animation.update(1.0f / 240.0f);
+                maxHeight = std::max(maxHeight, animation.getVisualHeight());
+                maxCameraHeight = std::max(maxCameraHeight, animation.getCameraHeight());
+            }
+            require(!animation.isAnimating(), "gap jump animation did not finish");
+            require(maxHeight > 5.0f + Tuning::Movement::kHopClearance * 0.5f,
+                    "gap jump had no ballistic hump");
+            require(maxCameraHeight <= 5.0001f, "camera followed the gap jump arc");
+            require(std::abs(animation.getVisualHeight() - 5.0f) < 1e-4f,
+                    "gap jump did not end on the destination height");
+        }
+    }
+
+    void testGapJumpMovementRules()
+    {
+        const auto makeMap = [](int width, int height)
+        {
+            TileMapData mapData;
+            mapData.width = width;
+            mapData.height = height;
+            mapData.tileWidth = 64;
+            mapData.tileHeight = 32;
+            mapData.layers.emplace_back();
+            BattleMap map;
+            require(map.buildFrom(mapData), "gap jump test map failed to build");
+            return map;
+        };
+
+        // ORIGIN h=5, MID h=0, DEST h=5: edge exists at GAP_JUMP_COST.
+        {
+            Grid grid(3, 1);
+            BattleMap map = makeMap(3, 1);
+            map.at(0, 0).height = 5;
+            map.at(1, 0).height = 0;
+            map.at(2, 0).height = 5;
+
+            const auto range = MovementRange::compute(grid, map, Vec2i{0, 0}, 10, 0, {}, 3);
+            require(range.reachable.count(Vec2i{2, 0}) == 1,
+                    "gap jump edge was not generated");
+            require(range.costs.at(Vec2i{2, 0}) == Tuning::Movement::kGapJumpCost,
+                    "gap jump edge used the wrong cost");
+        }
+
+        // DEST h=4 still valid; h=6 and h=3 are not; jump < 3 is not.
+        {
+            Grid grid(3, 1);
+            BattleMap map = makeMap(3, 1);
+            map.at(0, 0).height = 5;
+            map.at(1, 0).height = 0;
+            map.at(2, 0).height = 4;
+
+            require(MovementRange::compute(grid, map, Vec2i{0, 0}, 10, 0, {}, 3)
+                        .reachable.count(Vec2i{2, 0}) == 1,
+                    "gap jump rejected a one-level drop");
+
+            map.at(2, 0).height = 6;
+            require(MovementRange::compute(grid, map, Vec2i{0, 0}, 10, 0, {}, 3)
+                        .reachable.count(Vec2i{2, 0}) == 0,
+                    "gap jump allowed a climb");
+
+            map.at(2, 0).height = 3;
+            require(MovementRange::compute(grid, map, Vec2i{0, 0}, 10, 0, {}, 3)
+                        .reachable.count(Vec2i{2, 0}) == 0,
+                    "gap jump allowed a two-level drop");
+        }
+        {
+            Grid grid(3, 1);
+            BattleMap map = makeMap(3, 1);
+            map.at(0, 0).height = 5;
+            map.at(1, 0).height = 0;
+            map.at(2, 0).height = 5;
+            require(MovementRange::compute(grid, map, Vec2i{0, 0}, 10, 0, {}, 2)
+                        .reachable.count(Vec2i{2, 0}) == 0,
+                    "gap jump accepted a jump stat below the minimum");
+        }
+
+        // MID wall at/below the allowed rise is jumpable; above it is not.
+        {
+            Grid grid(3, 1);
+            BattleMap map = makeMap(3, 1);
+            map.at(0, 0).height = 5;
+            map.at(1, 0).height = 0;
+            map.at(1, 0).impassable = true;
+            map.at(2, 0).height = 5;
+
+            require(MovementRange::compute(grid, map, Vec2i{0, 0}, 10, 0, {}, 3)
+                        .reachable.count(Vec2i{2, 0}) == 1,
+                    "gap jump rejected a low wall");
+
+            map.at(1, 0).height = 5 + Tuning::Movement::kGapJumpMaxMidRise + 1;
+            require(MovementRange::compute(grid, map, Vec2i{0, 0}, 10, 0, {}, 3)
+                        .reachable.count(Vec2i{2, 0}) == 0,
+                    "gap jump cleared a wall above the allowed rise");
+        }
+
+        // Allies never block MID; enemies follow ENEMY_ON_MID_BLOCKS_JUMP.
+        {
+            UnitData data{};
+            data.race = Race::Human;
+            data.gender = Gender::Female;
+            Unit ally(data, RaceData{}, GenderData{}, Vec2i{1, 0});
+            data.team = 2;
+            Unit enemy(data, RaceData{}, GenderData{}, Vec2i{1, 0});
+
+            Grid grid(3, 1);
+            BattleMap map = makeMap(3, 1);
+            map.at(0, 0).height = 5;
+            map.at(1, 0).height = 0;
+            map.at(2, 0).height = 5;
+
+            const auto allyRange = MovementRange::compute(grid, map, Vec2i{0, 0}, 10, 0, {&ally}, 3);
+            require(allyRange.reachable.count(Vec2i{2, 0}) == 1,
+                    "ally on MID blocked a gap jump");
+
+            const auto enemyRange = MovementRange::compute(grid, map, Vec2i{0, 0}, 10, 0, {&enemy}, 3);
+            require((enemyRange.reachable.count(Vec2i{2, 0}) == 1) !=
+                        Tuning::Movement::kEnemyOnMidBlocksJump,
+                    "enemy-on-MID config did not match its rule");
+        }
+
+        // Occupied DEST is never a landing tile; an ally there can be crossed.
+        {
+            UnitData data{};
+            data.race = Race::Human;
+            data.gender = Gender::Female;
+            Unit ally(data, RaceData{}, GenderData{}, Vec2i{2, 0});
+            data.team = 2;
+            Unit enemy(data, RaceData{}, GenderData{}, Vec2i{2, 0});
+
+            Grid grid(4, 1);
+            BattleMap map = makeMap(4, 1);
+            map.at(0, 0).height = 5;
+            map.at(1, 0).height = 0;
+            map.at(2, 0).height = 5;
+            map.at(3, 0).height = 5;
+
+            const auto allyRange = MovementRange::compute(grid, map, Vec2i{0, 0}, 10, 0, {&ally}, 3);
+            require(allyRange.reachable.count(Vec2i{2, 0}) == 0,
+                    "ally-occupied DEST was a landing tile");
+            require(allyRange.reachable.count(Vec2i{3, 0}) == 1,
+                    "ally-occupied DEST could not be crossed");
+
+            const auto enemyRange = MovementRange::compute(grid, map, Vec2i{0, 0}, 10, 0, {&enemy}, 3);
+            require(enemyRange.reachable.count(Vec2i{2, 0}) == 0 &&
+                        enemyRange.reachable.count(Vec2i{3, 0}) == 0,
+                    "enemy-occupied DEST was reachable");
+        }
+
+        // Gap jump inside a longer path, and its committed segment kinds.
+        {
+            Grid grid(5, 1);
+            BattleMap map = makeMap(5, 1);
+            map.at(0, 0).height = 5;
+            map.at(1, 0).height = 5;
+            map.at(2, 0).height = 0;
+            map.at(3, 0).height = 5;
+            map.at(4, 0).height = 5;
+
+            const auto range = MovementRange::compute(grid, map, Vec2i{0, 0}, 10, 0, {}, 3);
+            require(range.reachable.count(Vec2i{4, 0}) == 1,
+                    "gap jump was not usable inside a longer path");
+            require(range.costs.at(Vec2i{4, 0}) ==
+                        1 + Tuning::Movement::kGapJumpCost + 1,
+                    "long gap-jump path had the wrong cost");
+
+            BattleSession session;
+            session.init({UnitSpawn{.unitFilePath = "assets/units/soldier.json",
+                                    .startPos = Vec2i{0, 0}}});
+            Unit *actor = session.getUnitPtrs().front();
+            auto snapshot = actor->snapshot();
+            snapshot.data.jump = 3;
+            snapshot.data.moveRange = 10;
+            snapshot.moveRangeLeft = 10;
+            require(actor->restoreSnapshot(snapshot),
+                    "could not raise the test unit's jump stat");
+
+            const auto committed =
+                MovementCommitSystem::commitMovement(session, grid, map, actor, Vec2i{4, 0});
+            require(committed.valid && committed.segments.size() == 3,
+                    "long gap-jump path did not commit three segments");
+            require(committed.segments[0].kind == MoveSegmentKind::WalkFlat &&
+                        committed.segments[1].kind == MoveSegmentKind::GapJump &&
+                        committed.segments[2].kind == MoveSegmentKind::WalkFlat,
+                    "long gap-jump path had the wrong segment kinds");
+            require(committed.cost == 1 + Tuning::Movement::kGapJumpCost + 1,
+                    "committed gap-jump path had the wrong cost");
+
+            std::vector<int> heights;
+            heights.push_back(map.at(committed.segments.front().from.x,
+                                     committed.segments.front().from.y).height);
+            for (const MoveSegment &segment : committed.segments)
+                heights.push_back(map.at(segment.to.x, segment.to.y).height);
+
+            MovementAnimationController animation;
+            animation.begin(actor, committed.segments, heights, []() {});
+            for (int i = 0; i < 1200 && animation.isAnimating(); ++i)
+                animation.update(1.0f / 240.0f);
+            require(!animation.isAnimating(), "long gap-jump animation did not finish");
+            require(std::abs(animation.getVisualHeight() - 5.0f) < 1e-4f,
+                    "long gap-jump animation did not settle on the destination");
+        }
+
+        // Single gap jump: arcs into the air and lands exactly.
+        {
+            UnitData data{};
+            data.race = Race::Human;
+            data.gender = Gender::Female;
+            Unit unit(data, RaceData{}, GenderData{}, Vec2i{0, 0});
+
+            MovementAnimationController animation;
+            animation.begin(&unit,
+                            {MoveSegment{Vec2i{0, 0}, Vec2i{2, 0}, MoveSegmentKind::GapJump}},
+                            {5, 5}, []() {});
+            float maxHeight = 0.0f;
+            for (int i = 0; i < 600 && animation.isAnimating(); ++i)
+            {
+                animation.update(1.0f / 240.0f);
+                maxHeight = std::max(maxHeight, animation.getVisualHeight());
+            }
+            require(!animation.isAnimating(), "gap jump did not finish");
+            require(maxHeight > 5.0f + Tuning::Movement::kHopClearance - 0.01f,
+                    "gap jump did not arc into the air");
+            require(std::abs(animation.getVisualHeight() - 5.0f) < 1e-4f,
+                    "gap jump did not end exactly on the destination height");
+        }
     }
 
 
@@ -3384,7 +3703,8 @@ int main(int argc, char **argv)
         testEnemyTargetTieDoesNotDependOnUnitOrder();
         testEnemyMovementTieUsesStableTileOrder();
         testWeightedMovementFindsCheapestRoute();
-        testMovementHopClearsLedgeWithoutCameraArc();
+        testMovementSegmentCurves();
+        testGapJumpMovementRules();
         testBattleInspectionShowsLiveState();
         testGearCategories();
         testAudio();

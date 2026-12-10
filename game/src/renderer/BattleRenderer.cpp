@@ -407,9 +407,11 @@ void BattleRenderer::drawAnimatingUnit(const BattleRendererContext &ctx,
     const float radius = halfTW * 0.6f;
 
     // TODO: swap placeholder circle for a real walk-cycle/jump sprite once
-    // art exists — pick facing/frame from the segment's direction of
-    // travel, and a distinct airborne pose for a hop's non-paused portion.
-    UnitPortrait::drawPlaceholderSprite(m_renderer, FontManager::instance().get(FontRole::Body), Vec2f{cx, cy}, radius * 2.0f, proxy->team, proxy->debugLabel);
+    // art exists — pick facing/frame from the segment's direction of travel,
+    // and a distinct airborne pose for a gap jump's moving portion.
+    UnitPortrait::drawPlaceholderSprite(m_renderer, FontManager::instance().get(FontRole::Body),
+                                        Vec2f{cx, cy}, radius * 2.0f, proxy->team,
+                                        proxy->debugLabel);
 }
 
 void BattleRenderer::drawFacingPickerAt(int row, int col, float ax, float ay,

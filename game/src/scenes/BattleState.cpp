@@ -495,11 +495,10 @@ void BattleState::beginUnitWalk(Unit *unit, Vec2i dest, bool exhaustMovement, st
     m_eventSystem.emit(BattleTriggerType::OnTileEnter);
 
     // Face the direction of travel from the last committed path segment.
-    if (result.path.size() >= 2)
+    if (!result.segments.empty())
     {
-        const Vec2i prev = result.path[result.path.size() - 2];
-        const Vec2i last = result.path.back();
-        unit->setFacing(isoDirectionForTileDelta(last - prev));
+        const MoveSegment &last = result.segments.back();
+        unit->setFacing(isoDirectionForTileDelta(last.to - last.from));
     }
 
     m_humanTurnPhase = HumanTurnPhase::ActionMenu;
@@ -513,12 +512,14 @@ void BattleState::beginUnitWalk(Unit *unit, Vec2i dest, bool exhaustMovement, st
     }
 
     std::vector<int> heights;
-    heights.reserve(result.path.size());
-    for (const Vec2i &tile : result.path)
-        heights.push_back(m_battleMap.at(tile.x, tile.y).height);
+    heights.reserve(result.segments.size() + 1);
+    heights.push_back(m_battleMap.at(result.segments.front().from.x,
+                                     result.segments.front().from.y).height);
+    for (const MoveSegment &segment : result.segments)
+        heights.push_back(m_battleMap.at(segment.to.x, segment.to.y).height);
 
     const std::uint64_t generation = m_session.unitGeneration(unit);
-    m_movementAnimation.begin(unit, std::move(result.path), std::move(heights),
+    m_movementAnimation.begin(unit, std::move(result.segments), std::move(heights),
                               [this, unit, generation, onComplete = std::move(onComplete)]()
                               {
                                   if (generation != 0 && m_session.unitGeneration(unit) == generation)
@@ -659,15 +660,14 @@ BattleCameraController::Context BattleState::makeCameraContext()
     ctx.tileSize = Vec2f{static_cast<float>(m_mapData.tileWidth),
                          static_cast<float>(m_mapData.tileHeight)};
 
-    ctx.followTile = Vec2f{static_cast<float>(ctx.cursorTile.x), static_cast<float>(ctx.cursorTile.y)};
-    ctx.followHeight = static_cast<float>(ctx.cursorTileHeight);
+    // Follow the moving unit so the camera does not sit on the takeoff tile
+    // for the whole jump and then snap to the landing tile. Height follows the
+    // base interpolation, not the arc, so the jump stays visible on the sprite.
     ctx.followMovement = m_flowPhase == BattleFlowPhase::Combat &&
                          m_movementAnimation.isAnimating();
     if (ctx.followMovement)
     {
         ctx.followTile = m_movementAnimation.getVisualTilePos();
-        // Base elevation only: the hop arc is intentionally excluded so the
-        // unit's jump reads while the camera eases to the landing height.
         ctx.followHeight = m_movementAnimation.getCameraHeight();
     }
 

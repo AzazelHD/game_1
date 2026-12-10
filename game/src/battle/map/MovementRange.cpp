@@ -1,6 +1,7 @@
 #include "MovementRange.h"
 #include "Grid.h"
 #include "battle/map/BattleMap.h"
+#include "battle/map/MoveRules.h"
 #include "battle/unit/Unit.h"
 #include <queue>
 #include <unordered_map>
@@ -39,13 +40,22 @@ MovementRange::Result MovementRange::compute(
 
     static const Vec2i dirs[4] = {{1, 0}, {-1, 0}, {0, 1}, {0, -1}};
 
+    auto occupancyAt = [&](Vec2i tile) -> MoveOccupancy
+    {
+        const auto it = unitTeamAt.find(tile);
+        if (it == unitTeamAt.end())
+            return MoveOccupancy::Empty;
+        return it->second == team ? MoveOccupancy::Ally : MoveOccupancy::Enemy;
+    };
+
     auto canEnter = [&](Vec2i from, Vec2i to, int remaining) -> bool
     {
-        if (!grid.isValid(to))
+        if (!grid.isValid(to) || !MoveRules::standableTerrain(battleMap, to))
             return false;
 
         // Height restriction – uses unit's jump stat
-        if (std::abs(battleMap.at(to.x, to.y).height - battleMap.at(from.x, from.y).height) > jump)
+        if (!MoveRules::stepHeightAllowed(MoveRules::heightAt(battleMap, from),
+                                          MoveRules::heightAt(battleMap, to), jump))
             return false;
 
         // Normal movement follows the existing enemy-blocks/ally-passes
@@ -96,6 +106,59 @@ MovementRange::Result MovementRange::compute(
             }
 
             q.push({next, totalCost});
+        }
+
+        if (!MoveRules::gapJumpEnabled(jump))
+            continue;
+
+        // Gap-jump edges: origin -> mid -> dest in a straight cardinal line.
+        // Only added when the MID tile cannot be crossed normally.
+        for (const Vec2i &d : dirs)
+        {
+            const Vec2i mid{cur.pos.x + d.x, cur.pos.y + d.y};
+            const Vec2i dest{cur.pos.x + d.x * 2, cur.pos.y + d.y * 2};
+            if (!grid.isValid(dest))
+                continue;
+
+            const int originHeight = MoveRules::heightAt(battleMap, cur.pos);
+            if (!MoveRules::gapDestinationHeightAllowed(
+                    originHeight, MoveRules::heightAt(battleMap, dest)))
+                continue;
+
+            // Normal pathing already covers a walkable MID tile.
+            if (MoveRules::canWalkNormally(grid, battleMap, cur.pos, mid, jump,
+                                           occupancyAt(mid)))
+                continue;
+            // A wall taller than the allowed rise cannot be cleared.
+            if (!MoveRules::gapMidRiseAllowed(originHeight, MoveRules::heightAt(battleMap, mid)))
+                continue;
+            if (MoveRules::gapMidBlocks(occupancyAt(mid)))
+                continue;
+
+            if (!MoveRules::standableTerrain(battleMap, dest))
+                continue;
+            // Enemies can never be landed on, not even as an intermediate.
+            // Allies may be crossed, matching normal movement.
+            if (occupancyAt(dest) == MoveOccupancy::Enemy)
+                continue;
+
+            const int stepCost = Tuning::Movement::kGapJumpCost;
+            if (stepCost > movementPoints - cur.costSoFar)
+                continue;
+
+            const int totalCost = cur.costSoFar + stepCost;
+            const auto previous = bestCosts.find(dest);
+            if (previous != bestCosts.end() && previous->second <= totalCost)
+                continue;
+            bestCosts[dest] = totalCost;
+
+            if (occupancyAt(dest) == MoveOccupancy::Empty)
+            {
+                result.reachable.insert(dest);
+                result.costs[dest] = totalCost;
+            }
+
+            q.push({dest, totalCost});
         }
     }
 

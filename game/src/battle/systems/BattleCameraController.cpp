@@ -78,10 +78,11 @@ namespace
         return reached;
     }
 
-    // Ease X and Y toward a target with independent time constants. Movement
-    // follow uses a heavier vertical tau so a hop's rise/fall stays visible on
-    // the sprite instead of being cancelled by the camera chasing the arc.
-    bool easeOffsetToAxes(Camera &camera, Vec2f target, float dt, float tauX, float tauY,
+    // Ease X and Y toward a target with independent smoothing. Horizontal uses
+    // a time constant; vertical uses an exponential smoothing constant K
+    // (ease = 1 - exp(-K * dt)). The heavier vertical smoothing keeps a jump's
+    // rise/fall visible on the sprite instead of the camera chasing the arc.
+    bool easeOffsetToAxes(Camera &camera, Vec2f target, float dt, float tauX, float smoothingK,
                           bool confined = true)
     {
         Camera bounded = camera;
@@ -89,7 +90,7 @@ namespace
         if (confined)
             target = bounded.getOffset();
         const float easeX = 1.0f - std::exp(-std::max(dt, 0.0f) / tauX);
-        const float easeY = 1.0f - std::exp(-std::max(dt, 0.0f) / tauY);
+        const float easeY = 1.0f - std::exp(-std::max(dt, 0.0f) * smoothingK);
         const Vec2f current = camera.getOffset();
         camera.setOffset(Vec2f{current.x + (target.x - current.x) * easeX,
                                current.y + (target.y - current.y) * easeY});
@@ -165,7 +166,7 @@ bool BattleCameraController::update(float dt, Camera &camera, Vec2f viewSize,
         m_turnFocus.reset();
         easeOffsetToAxes(camera, offsetCentredOn(camera, viewSize, iso), dt,
                          Tuning::Camera::kFollowTauHorizontal,
-                         Tuning::Camera::kFollowTauVertical);
+                         Tuning::Camera::kFollowSmoothingK);
         return false;
     }
 
